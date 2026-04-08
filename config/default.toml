@@ -1,0 +1,47 @@
+# Default configuration for the AIGP drone stack.
+# Per-machine overrides should live in a separate file (gitignored) and be
+# passed explicitly to load_config().
+
+[link]
+# pymavlink-style URL. "udpin" listens on the address; "udpout" pushes to it.
+udp_url = "udpin:127.0.0.1:14550"
+heartbeat_hz = 2
+# Pipeline command rate (within the spec's 50-120 Hz window).
+command_rate_hz = 100
+# System / component IDs we present as on the bus.
+system_id = 1
+component_id = 191
+
+[fake_sim]
+udp_url = "udpout:127.0.0.1:14550"
+heartbeat_hz = 2
+attitude_hz = 100
+imu_hz = 200
+odometry_hz = 50
+# Canned circular trajectory parameters.
+circle_radius_m = 5.0
+circle_speed_mps = 1.0
+circle_altitude_m = -2.0
+system_id = 1
+component_id = 1
+
+[logging]
+level = "INFO"
+runs_dir = "runs"
+
+[mission]
+# Hard cap on a single pipeline run, in seconds. Spec allows up to 480 s.
+max_seconds = 10.0
+
+[perception]
+
+[estimation]
+
+[planning]
+# Default hover setpoint for the no-op pipeline.
+hover_x = 0.0
+hover_y = 0.0
+hover_z = -2.0
+hover_yaw = 0.0
+
+[control]
