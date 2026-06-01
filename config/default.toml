@@ -12,6 +12,11 @@ command_rate_hz = 100
 system_id = 1
 component_id = 191
 
+[vision]
+# Raw UDP port the simulator streams FPV camera frames to.
+host = "0.0.0.0"
+port = 5600
+
 [fake_sim]
 udp_url = "udpout:127.0.0.1:14550"
 heartbeat_hz = 2

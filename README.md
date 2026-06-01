@@ -1,49 +1,62 @@
-# AIGP — AI Grand Prix Drone Stack
+## AI Grand Prix (AI-GP) Development Kit
+Conceived by Anduril founder Palmer Luckey and partnered with the Drone Champions League (DCL), Neros Technologies, and JobsOhio, AI-GP is a premier autonomous drone racing competition.
+This global challenge invites elite engineers and teams of up to 8 people to design, build, and deploy autonomy software capable of piloting high-speed racing drones through professional-grade courses—with absolutely zero human intervention.
+For complete competition details and updates, visit the official website at www.theaigrandprix.com.
 
-Autonomous control software for the AI Grand Prix Virtual Qualifier.
+## 🏆 Competition Highlights
 
-See `docs/plan.md` for the overarching plan and `docs/260318_Technical_Spec_0001.pdf`
-for the technical specification.
+* The Stakes: Compete for a share of a $500,000 prize pool and career opportunities at Anduril.
+* The Hardware: Complete competitive parity. All teams utilize identical racing drones built by Neros Technologies incorporating DCL's AI vector module.
+* The Mission: Program the ultimate AI pilot to conquer dynamic, real-world flight conditions using onboard vision sensing—no GPS or absolute coordinate data will be provided.
 
-## Quickstart
+------------------------------
+## 📁 Repository Contents
+This package contains the foundational tools required to develop, test, and qualify your autonomous flight software.
+## 1. AIGP_X.zip (The Simulator)
+This archive contains the official AI-GP flight simulator environment for Windows.
 
-```bash
-# 1. Install dependencies (uses Python 3.14, fetched automatically)
-uv sync
+* Setup: Extract the ZIP archive to your local directory.
+* Execution: Launch the simulator by running FlightSim.exe from the unzipped root folder.
+* Authentication: Access the virtual qualifier within the simulator by logging in with your official simulator account credentials.
 
-# 2. Run the test suite
-uv run pytest
+## 2. PyAIPilotExample.zip (The Code Template)
+This archive provides a starter template to help you interface with the simulator and write your autonomous flight algorithms.
 
-# 3. Run the no-op pipeline against the fake simulator (two terminals)
-uv run python tools/fake_sim.py            # terminal A
-uv run python examples/run_pipeline.py     # terminal B
-```
+* Environment: Tested and verified on Python 3.14.2.
+* Setup:
+1. Unzip the archive.
+   2. Install the required dependencies:
+   
+   pip install -r requirements.txt
+   
+   * Execution: Run the primary script to connect to the simulator:
 
-Run artifacts (logs, telemetry, commands, summary) land in `runs/<timestamp>/`.
+python main.py
 
-## Layout
 
-```
-src/aigp/         core package
-  comms/          MAVLink link + telemetry snapshot
-  perception/     gate detection (stub)
-  estimation/     state estimator (stub)
-  planning/       trajectory / racing line (stub)
-  control/        controller (stub)
-  mission/        run orchestration (stub)
-  config.py       TOML config loader
-  logging_setup.py per-run logging + jsonl writers
-  pipeline.py     end-to-end no-op pipeline
+------------------------------
+## 💻 System Requirements
+The simulator environment has been successfully tested on Windows 11 with a GeForce RTX 3070. For stable performance, your system should meet or exceed the following hardware specifications:
 
-tools/fake_sim.py standalone MAVLink UDP stub for offline development
-examples/         small runnable scripts
-tests/            pytest suite
-config/           default configuration
-```
+| Requirement | Minimum Specification |
+|---|---|
+| OS | 64-bit Windows 10 / 11 |
+| Processor | Intel Core i7 4770k (or AMD equivalent) |
+| Memory | 8 GB RAM |
+| Graphics | NVIDIA GeForce GTX 970 |
+| Network | Broadband Internet connection |
+| Storage | 12 GB available space |
 
-## Subsystem ownership
+------------------------------
+## 📅 Timeline & Structure
 
-Each subsystem under `src/aigp/` exposes a tiny `base.py` with a `Protocol`
-plus a no-op default. To add a real implementation, subclass it and swap your
-class into `src/aigp/pipeline.py`. The pipeline already runs end-to-end against
-the fake sim, so you get a feedback loop on your first commit.
+* Virtual Qualifier Round 1: Simple, high-contrast, desaturated gate environment to test core flight logic.
+* Virtual Qualifier Round 2: High-fidelity, visually complex 3D-scanned environments.
+* Physical Qualifier (September 2026): Top teams advance to a live, indoor testing phase in Southern California.
+* The Finals (November 2026): The premier AI Grand Prix live event in Ohio.
+
+------------------------------
+## ℹ️ Technical Specification & More Information
+Can be found here:
+
+https://www.theaigrandprix.com/previousupdates/

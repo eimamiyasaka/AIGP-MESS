@@ -31,32 +31,29 @@ def _make_test_config(tmp_path: Path, port: int, runs_dir: Path) -> Path:
     raw["fake_sim"]["udp_url"] = f"udpout:127.0.0.1:{port}"
     raw["logging"]["runs_dir"] = str(runs_dir)
     raw["mission"]["max_seconds"] = 2.0
-    # Re-emit with a tiny TOML writer (stdlib has no dump for write).
     out = tmp_path / "test_config.toml"
     out.write_text(_dump_toml(raw))
     return out
 
 
 def _dump_toml(d: dict) -> str:
-    """Minimal TOML emitter sufficient for our flat sectioned config."""
     lines: list[str] = []
     for section, body in d.items():
         lines.append(f"[{section}]")
         if isinstance(body, dict):
             for k, v in body.items():
-                lines.append(f"{k} = {_format_value(v)}")
+                lines.append(f"{k} = {_fmt(v)}")
         lines.append("")
     return "\n".join(lines)
 
 
-def _format_value(v):
+def _fmt(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return repr(v)
     if isinstance(v, str):
-        escaped = v.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{escaped}"'
+        return f'"{v.replace(chr(92), chr(92)*2).replace(chr(34), chr(92)+chr(34))}"'
     raise TypeError(f"unsupported toml value: {type(v).__name__}")
 
 
@@ -66,8 +63,7 @@ def fake_sim_and_config(tmp_path):
     runs_dir = tmp_path / "runs"
     cfg_path = _make_test_config(tmp_path, port, runs_dir)
     proc = subprocess.Popen(
-        [sys.executable, str(FAKE_SIM), "--quiet",
-         "--config", str(cfg_path)],
+        [sys.executable, str(FAKE_SIM), "--quiet", "--config", str(cfg_path)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         cwd=str(REPO_ROOT),
@@ -98,13 +94,10 @@ def test_pipeline_runs_and_writes_artifacts(fake_sim_and_config):
     assert summary["loops"] > 0
     assert summary["stop_reason"] == "mission_complete"
 
-    # Telemetry file should contain at least one decoded record.
     telem_lines = (run_dir / "telemetry.jsonl").read_text().splitlines()
     assert len(telem_lines) > 0
     first = json.loads(telem_lines[0])
     assert "type" in first and "msg" in first
 
-    # Commands file should contain at least one record (NoOpController fires
-    # every loop iteration).
     cmd_lines = (run_dir / "commands.jsonl").read_text().splitlines()
     assert len(cmd_lines) > 0

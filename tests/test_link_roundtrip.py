@@ -1,4 +1,4 @@
-"""End-to-end test: spawn fake_sim, open Link, verify telemetry round-trips."""
+"""End-to-end test: spawn fake_sim, open MAVLinkBridge, verify telemetry round-trips."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from aigp.comms.link import Link
-from aigp.config import LinkConfig, load_config
+from aigp.comms.mavlink_bridge import MAVLinkBridge
+from aigp.settings import load_config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CFG = REPO_ROOT / "config" / "default.toml"
@@ -26,20 +26,12 @@ def _free_port() -> int:
 
 
 @pytest.fixture
-def link_and_sim(tmp_path):
-    """Start a fake_sim subprocess on a free port, yield a Link bound to it."""
+def bridge_and_sim():
+    """Start fake_sim on a free port, yield a connected MAVLinkBridge."""
     cfg = load_config(DEFAULT_CFG)
     port = _free_port()
     sim_url = f"udpout:127.0.0.1:{port}"
     link_url = f"udpin:127.0.0.1:{port}"
-
-    link_cfg = LinkConfig(
-        udp_url=link_url,
-        heartbeat_hz=cfg.link.heartbeat_hz,
-        command_rate_hz=cfg.link.command_rate_hz,
-        system_id=cfg.link.system_id,
-        component_id=cfg.link.component_id,
-    )
 
     proc = subprocess.Popen(
         [sys.executable, str(FAKE_SIM), "--quiet", "--udp-url", sim_url],
@@ -48,8 +40,12 @@ def link_and_sim(tmp_path):
         cwd=str(REPO_ROOT),
     )
     try:
-        with Link(link_cfg) as link:
-            yield link
+        with MAVLinkBridge(
+            link_url,
+            system_id=cfg.link.system_id,
+            component_id=cfg.link.component_id,
+        ) as bridge:
+            yield bridge
     finally:
         proc.terminate()
         try:
@@ -59,38 +55,33 @@ def link_and_sim(tmp_path):
             proc.wait(timeout=1.0)
 
 
-def test_telemetry_arrives(link_and_sim):
-    link = link_and_sim
+def test_telemetry_arrives(bridge_and_sim):
+    bridge = bridge_and_sim
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        snap = link.latest()
-        if snap.attitude_rpy is not None and snap.position_local is not None:
+        snap = bridge.latest()
+        if snap.attitude_rpy is not None and snap.position_ned is not None:
             break
         time.sleep(0.05)
-    snap = link.latest()
+    snap = bridge.latest()
     assert snap.attitude_rpy is not None, "no ATTITUDE received within 5 s"
-    assert snap.position_local is not None, "no ODOMETRY received within 5 s"
+    assert snap.position_ned is not None, "no LOCAL_POSITION_NED received within 5 s"
     assert snap.imu_accel is not None, "no HIGHRES_IMU received within 5 s"
 
 
-def test_metrics_show_message_rates(link_and_sim):
-    link = link_and_sim
-    # Let several messages flow.
+def test_metrics_show_message_rates(bridge_and_sim):
+    bridge = bridge_and_sim
     time.sleep(2.0)
-    metrics = link.metrics()
+    metrics = bridge.metrics()
     rates = metrics["rates_hz"]
-    # Some non-zero rate for at least the heartbeat or attitude streams.
     assert any(r > 0.5 for r in rates.values()), f"no message rate observed: {rates}"
 
 
-def test_can_send_position_target(link_and_sim):
-    link = link_and_sim
-    # Wait until the link has seen at least one inbound message so it has a
-    # destination address to send back to.
+def test_can_send_position_target(bridge_and_sim):
+    bridge = bridge_and_sim
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        if link.latest().attitude_rpy is not None:
+        if bridge.latest().attitude_rpy is not None:
             break
         time.sleep(0.05)
-    # Should not raise.
-    link.send_position_target_local_ned(0.0, 0.0, -2.0, yaw=0.0)
+    bridge.send_position_ned(0.0, 0.0, -2.0, yaw=0.0)

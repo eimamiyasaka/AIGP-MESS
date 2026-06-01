@@ -22,6 +22,11 @@ env/
 # Run artifacts
 runs/
 
+# Simulator binary and reference template — not source code
+AIGP_3364/
+AIGP_3364.zip
+PyAIPilotExample.zip
+
 # OS
 .DS_Store
 Thumbs.db
@@ -30,3 +35,6 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Docs
+docs/
