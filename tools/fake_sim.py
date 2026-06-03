@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import math
 import signal
+import struct
 import sys
 import threading
 import time
@@ -30,6 +31,28 @@ _FRAME_LOCAL_NED = mavutil.mavlink.MAV_FRAME_LOCAL_NED
 _FRAME_BODY_FRD = mavutil.mavlink.MAV_FRAME_BODY_FRD
 _IMU_FIELDS_ACCEL_GYRO = 0b0000_0000_0011_1111
 _GRAVITY = 9.80665
+
+# ENCAPSULATED_DATA dispatch bytes the bridge keys on (see MAVLinkBridge._handle_encapsulated).
+_ENCAP_RACE_STATUS_ID = 1
+_ENCAP_TRACK_INFO_ID = 2
+_ENCAP_DATA_LEN = 253  # MAVLink ENCAPSULATED_DATA.data fixed length
+_TRACK_TID = 1         # arbitrary transfer id for the (single) track transfer
+
+# Static course emitted offline. The probe + decode paths are what we exercise here;
+# real gate poses come from the live sim. Layout matches MAVLinkBridge._parse_track_data:
+#   (gate_id, x, y, z, qw, qx, qy, qz, width, height) in NED metres.
+_DEFAULT_GATES: list[tuple[int, float, float, float, float, float, float, float, float, float]] = [
+    (0,  5.0,  0.0, -2.0, 1.0, 0.0, 0.0, 0.0, 1.5, 1.5),
+    (1, 10.0,  5.0, -2.0, 1.0, 0.0, 0.0, 0.0, 1.5, 1.5),
+    (2, 15.0,  0.0, -2.0, 1.0, 0.0, 0.0, 0.0, 1.5, 1.5),
+]
+
+
+def _pad_encap(payload: bytes) -> bytes:
+    """Right-pad to the fixed ENCAPSULATED_DATA length; trailing pad is ignored by unpack_from."""
+    if len(payload) > _ENCAP_DATA_LEN:
+        raise ValueError(f"encapsulated payload too long: {len(payload)} > {_ENCAP_DATA_LEN}")
+    return payload + bytes(_ENCAP_DATA_LEN - len(payload))
 
 
 def _rpy_to_quat(roll: float, pitch: float, yaw: float) -> list[float]:
@@ -127,6 +150,26 @@ class FakeSim:
                 0, 0, 0,
             )
 
+    def _send_race_status(self) -> None:
+        # <BQqqIq>: type, sim_boot_ms, race_start_boot_ms, race_finish_ns, active_gate, last_gate.
+        # start_ms >= 0 and finish_ns < 0 => RaceStatus.is_active is True.
+        now_ms = int((time.monotonic() - self._t0) * 1000)
+        payload = struct.pack("<BQqqIq", _ENCAP_RACE_STATUS_ID, now_ms, 1000, -1, 0, -1)
+        with self._send_lock:
+            self._mav.mav.encapsulated_data_send(0, _pad_encap(payload))
+
+    def _send_track_info(self) -> None:
+        # Handshake first (bridge reads .width as transfer id, .packets as chunk count),
+        # then a single chunk. 3 gates * 38 bytes + headers fits in one 253-byte packet.
+        gates = b"".join(struct.pack("<Hfffffffff", *g) for g in _DEFAULT_GATES)
+        track = struct.pack("<H", len(_DEFAULT_GATES)) + gates
+        chunk = struct.pack("<BH", _ENCAP_TRACK_INFO_ID, _TRACK_TID) + track
+        with self._send_lock:
+            self._mav.mav.data_transmission_handshake_send(
+                0, 0, _TRACK_TID, 0, 1, 0, 0,
+            )
+            self._mav.mav.encapsulated_data_send(0, _pad_encap(chunk))
+
     def _rx_loop(self) -> None:
         while not self._stop.is_set():
             try:
@@ -164,6 +207,8 @@ class FakeSim:
             (self._cfg.imu_hz, self._send_imu, "imu"),
             (self._cfg.odometry_hz, self._send_odometry, "odom"),
             (self._cfg.odometry_hz, self._send_local_position, "pos"),
+            (5.0, self._send_race_status, "race"),
+            (0.5, self._send_track_info, "track"),
         ]:
             t = threading.Thread(target=self._pace, args=(hz, fn),
                                  name=f"fakesim-{name}", daemon=True)
