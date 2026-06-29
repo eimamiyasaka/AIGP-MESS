@@ -23,9 +23,9 @@ env/
 runs/
 
 # Simulator binary and reference template — not source code
-AIGP_3364/
-AIGP_3364.zip
-PyAIPilotExample.zip
+AIGP_*/
+AIGP_*.zip
+PyAIPilotExample*.zip
 
 # OS
 .DS_Store
