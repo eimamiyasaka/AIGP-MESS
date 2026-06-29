@@ -68,18 +68,36 @@ class MAVLinkRX:
 
             # --------------------------------------------------------------------------------------
             # ATTITUDE
+            #
+            #
+            # PLEASE NOTE:
+            # As per the configuration of the latest version of the simulator, Attitude telemetry has been disabled.
+            #
+            #
             # --------------------------------------------------------------------------------------
             elif msg_type == "ATTITUDE":
                 self.on_attitude(msg)
 
             # --------------------------------------------------------------------------------------
             # LOCAL_POSITION_NED
+            #
+            #
+            # PLEASE NOTE:
+            # As per the configuration of the latest version of the simulator, Local Position NED telemetry has been disabled.
+            #
+            #
             # --------------------------------------------------------------------------------------
             elif msg_type == "LOCAL_POSITION_NED":
                 self.on_local_position_ned(msg)
 
             # --------------------------------------------------------------------------------------
             # ODOMETRY
+            #
+            #
+            # PLEASE NOTE:
+            # As per the configuration of the latest version of the simulator, Odometry telemetry has been disabled.
+            #
+            #
             # --------------------------------------------------------------------------------------
             elif msg_type == "ODOMETRY":
                 self.on_odometry(msg)
@@ -124,6 +142,12 @@ class MAVLinkRX:
         response_time = msg.tc1
 
     def on_attitude(self, msg):
+        #
+        #
+        # PLEASE NOTE:
+        # As per the configuration of the latest version of the simulator, Attitude telemetry has been disabled.
+        #
+        #
         roll = msg.roll
         pitch = msg.pitch
         yaw = msg.yaw
@@ -133,6 +157,12 @@ class MAVLinkRX:
         time_boot_ms = msg.time_boot_ms
 
     def on_local_position_ned(self, msg):
+        #
+        #
+        # PLEASE NOTE:
+        # As per the configuration of the latest version of the simulator, Local Position NED telemetry has been disabled.
+        #
+        #
         pos_x = msg.x
         pos_y = msg.y
         pos_z = msg.z
@@ -142,6 +172,12 @@ class MAVLinkRX:
         time_boot_ms = msg.time_boot_ms
 
     def on_odometry(self, msg):
+        #
+        #
+        # PLEASE NOTE:
+        # As per the configuration of the latest version of the simulator, Odometry telemetry has been disabled.
+        #
+        #
         pos_x, pos_y, pos_z = msg.x, msg.y, msg.z
         qx, qy, qz, qw = msg.q[1], msg.q[2], msg.q[3], msg.q[0]
         vel_x, vel_y, vel_z = msg.vx, msg.vy, msg.vz
@@ -196,6 +232,12 @@ class MAVLinkRX:
             self.on_track_data(full_payload)
 
     def on_track_data(self, payload):
+        #
+        #
+        # PLEASE NOTE:
+        # As per the configuration of the latest version of the simulator, gate positions, orientations and dimensions are no longer published in telemetry and will be nulled.
+        #
+        #
         # header:
         #   num_gates - track gate count
         num_gates, = struct.unpack_from("<H", payload)

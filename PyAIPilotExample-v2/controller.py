@@ -154,6 +154,9 @@ class Controller:
             0, 0, 0, 0, 0, 0
         )
 
+    # -------------------------------
+    # Reset sim
+    # -------------------------------
     def send_sim_reset_command(self):
         self.sim_conn.mav.command_long_send(
             self.sim_conn.target_system,
