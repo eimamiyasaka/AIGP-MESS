@@ -290,6 +290,8 @@ class MAVLinkBridge:
             try:
                 msg = self._mav.recv_match(blocking=True, timeout=_RX_TIMEOUT)
             except Exception as e:
+                if self._stop.is_set():
+                    break  # socket closed during shutdown — expected, not an error
                 log.warning("recv failed: %s", e)
                 self._stop.wait(0.1)
                 continue
