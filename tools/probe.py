@@ -1,11 +1,16 @@
 """Ground-truth & connectivity probe for the AIGP sim (VQ1 Phase 0).
 
-Connects a MAVLinkBridge to the sim (real or fake_sim), and measures the facts the
-rest of the VQ1 stack is betting on:
+Re-measures `AIGP_3379` after the update that disabled attitude/position/odometry
+telemetry and nulled the gate map. Connects a MAVLinkBridge (and, for the camera
+check, a VisionBridge) to the sim — real or fake_sim — and reports the facts the rest
+of the VQ1 stack now bets on:
 
-  --observe        (default) dump telemetry rates, track gates, race status, collisions
-  --control-check  arm + hold a position setpoint and report whether the drone moves
-  --advance-check  drive toward gate 0 and watch how active_gate_index advances
+  --observe        (default) surviving telemetry rates, absent streams, gate count /
+                   nulled poses, race status, collisions, and the FPV camera.
+  --control-check  arm and try each setpoint type (velocity / attitude-rates / motors);
+                   report whether the IMU and active_gate_index respond. Self-stabilise
+                   and true motion must be eyeballed on the real sim's camera.
+  --advance-check  drive gently forward and watch how active_gate_index advances.
 
 This is instrumentation only: no physics, no perception, no flying the full course.
 Paste the output into docs/sim_findings.md.
@@ -21,20 +26,52 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from aigp.comms.mavlink_bridge import MAVLinkBridge  # noqa: E402
-from aigp.settings import load_config  # noqa: E402
+from aigp.comms.vision_bridge import VisionBridge  # noqa: E402
+from aigp.settings import Config, load_config  # noqa: E402
 from aigp.state.vehicle_state import VehicleState  # noqa: E402
+
+# Streams the old sim sent that AIGP_3379 disables. The probe asserts their absence.
+_DISABLED_STREAMS = ("ATTITUDE", "LOCAL_POSITION_NED", "ODOMETRY")
 
 
 def _fmt_vec(v: tuple[float, ...] | None, nd: int = 2) -> str:
     if v is None:
         return "None"
     return "(" + ", ".join(f"{x:.{nd}f}" for x in v) + ")"
+
+
+class _FrameCounter:
+    """Thread-safe sink for VisionBridge frames during the camera check."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.count = 0
+        self.last_shape: tuple[int, ...] | None = None
+        self.first_t: float | None = None
+        self.last_t: float | None = None
+
+    def on_frame(self, frame_id: int, image, sim_time_ns: int) -> None:
+        with self._lock:
+            now = time.monotonic()
+            if self.first_t is None:
+                self.first_t = now
+            self.last_t = now
+            self.count += 1
+            self.last_shape = tuple(image.shape)
+
+    def fps(self) -> float:
+        with self._lock:
+            if self.first_t is None or self.last_t is None or self.count < 2:
+                return 0.0
+            window = self.last_t - self.first_t
+            return (self.count - 1) / window if window > 0 else 0.0
 
 
 def _print_rates(bridge: MAVLinkBridge) -> None:
@@ -47,16 +84,26 @@ def _print_rates(bridge: MAVLinkBridge) -> None:
         print(f"    {mtype:32s} {rates.get(mtype, 0.0):7.1f} Hz   n={counts[mtype]}")
     if not counts:
         print("    (no messages received yet)")
+    present = [s for s in _DISABLED_STREAMS if s in counts]
+    if present:
+        print(f"  WARNING: streams expected DISABLED in AIGP_3379 are arriving: {present}")
+    else:
+        print(f"  confirmed absent (as expected): {', '.join(_DISABLED_STREAMS)}")
 
 
 def _print_gates(state: VehicleState) -> None:
     gates = state.track_gates
-    print(f"  track_gates: {len(gates)} gate(s)")
-    for g in gates:
-        print(
-            f"    id={g.gate_id:3d}  pos_ned={_fmt_vec(g.position_ned)}  "
-            f"quat={_fmt_vec(g.orientation_ned, 3)}  w={g.width:.2f} h={g.height:.2f}"
-        )
+    print(f"  track header: {len(gates)} gate(s)")
+    nulled = all(
+        g.position_ned == (0.0, 0.0, 0.0) and g.width == 0.0 and g.height == 0.0
+        for g in gates
+    )
+    if gates:
+        print(f"  per-gate poses nulled: {nulled} "
+              f"(AIGP_3379 nulls positions/orientations/dimensions)")
+        for g in gates:
+            print(f"    id={g.gate_id:3d}  pos_ned={_fmt_vec(g.position_ned)}  "
+                  f"quat={_fmt_vec(g.orientation_ned, 3)}  w={g.width:.2f} h={g.height:.2f}")
 
 
 def _print_race(state: VehicleState) -> None:
@@ -69,85 +116,87 @@ def _print_race(state: VehicleState) -> None:
     )
 
 
-def observe(bridge: MAVLinkBridge, duration: float) -> None:
+def _print_imu(state: VehicleState) -> None:
+    print(f"  imu_accel={_fmt_vec(state.imu_accel)}  imu_gyro={_fmt_vec(state.imu_gyro, 3)}  "
+          f"motor_rpms={_fmt_vec(state.motor_rpms)}")
+
+
+def observe(bridge: MAVLinkBridge, cfg: Config, duration: float) -> None:
     print(f"=== OBSERVE ({duration:.0f}s) ===")
-    deadline = time.monotonic() + duration
-    while time.monotonic() < deadline:
-        state = bridge.latest()
-        print(f"\n[t={time.monotonic():.1f}] armed={state.armed}")
-        _print_rates(bridge)
-        _print_gates(state)
-        _print_race(state)
-        collisions = bridge.metrics()["counts"].get("COLLISION", 0)
-        print(f"  collisions seen: {collisions}")
-        time.sleep(3.0)
-    print("\n=== OBSERVE done ===")
+    counter = _FrameCounter()
+    with VisionBridge(counter.on_frame, host=cfg.vision.host, port=cfg.vision.port):
+        deadline = time.monotonic() + duration
+        while time.monotonic() < deadline:
+            state = bridge.latest()
+            print(f"\n[t={time.monotonic():.1f}] armed={state.armed}")
+            _print_rates(bridge)
+            _print_imu(state)
+            _print_gates(state)
+            _print_race(state)
+            collisions = bridge.metrics()["counts"].get("COLLISION", 0)
+            print(f"  collisions seen: {collisions}")
+            print(f"  camera: frames={counter.count} fps={counter.fps():.1f} "
+                  f"resolution={counter.last_shape}")
+            time.sleep(3.0)
+    print(f"\n  camera total: {counter.count} frames, {counter.fps():.1f} fps, "
+          f"resolution={counter.last_shape}")
+    print("=== OBSERVE done ===")
 
 
-def _wait_for_position(
-    bridge: MAVLinkBridge, timeout: float = 10.0
-) -> tuple[float, float, float] | None:
-    deadline = time.monotonic() + timeout
+def _stream(bridge: MAVLinkBridge, send, seconds: float, hz: float = 20.0) -> None:
+    period = 1.0 / hz
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        s = bridge.latest()
-        pos = s.odom_position or s.position_ned
-        if pos is not None:
-            return pos
-        time.sleep(0.05)
-    return None
+        send()
+        time.sleep(period)
 
 
 def control_check(bridge: MAVLinkBridge) -> None:
     print("=== CONTROL CHECK ===")
-    pos = _wait_for_position(bridge)
-    if pos is None:
-        print("  no position telemetry within 10s — cannot run control check")
-        return
-    print(f"  start pos_ned={_fmt_vec(pos)}; arming...")
+    print("  No position/attitude telemetry in AIGP_3379 — response is judged from the IMU,")
+    print("  active_gate_index, and (on the real sim) the camera. Watch the sim window for")
+    print("  whether a zero/hover command holds attitude (self-stabilises) or tumbles.\n")
     bridge.arm()
     time.sleep(1.0)
     print(f"  armed={bridge.latest().armed}")
 
-    # Hold current position for 5s, then command a 3 m north step for 8s.
-    x0, y0, z0 = pos
-    print("  holding current position for 5s (send_position_ned, arm() only)...")
-    _stream_position(bridge, x0, y0, z0, 5.0)
-    before = bridge.latest().odom_position or bridge.latest().position_ned
-    target = (x0 + 3.0, y0, z0)
-    print(f"  commanding step to {_fmt_vec(target)} for 8s...")
-    _stream_position(bridge, *target, 8.0)
-    after = bridge.latest().odom_position or bridge.latest().position_ned
-
-    print(f"  pos before step: {_fmt_vec(before)}")
-    print(f"  pos after  step: {_fmt_vec(after)}")
-    if before and after:
-        moved = sum((a - b) ** 2 for a, b in zip(after, before, strict=True)) ** 0.5
-        print(f"  net movement: {moved:.2f} m")
-        print("  -> position setpoints MOVE the drone with arm() alone"
-              if moved > 0.5 else
-              "  -> drone did NOT move: Phase 1 likely needs SET_MODE/offboard")
-    print("=== CONTROL CHECK done ===")
+    checks = [
+        ("velocity 1 m/s north (send_velocity_ned)",
+         lambda: bridge.send_velocity_ned(1.0, 0.0, 0.0)),
+        ("attitude rates, gentle pitch + hover thrust (send_rates)",
+         lambda: bridge.send_rates(0.0, -0.1, 0.0, 0.5)),
+        ("motors at hover collective (send_motors)",
+         lambda: bridge.send_motors(0.5, 0.5, 0.5, 0.5)),
+    ]
+    for label, send in checks:
+        before = bridge.latest()
+        print(f"\n  -> {label} for 4s ...")
+        _stream(bridge, send, 4.0)
+        after = bridge.latest()
+        print(f"     imu_accel {_fmt_vec(before.imu_accel)} -> {_fmt_vec(after.imu_accel)}")
+        print(f"     active_gate_index {before.race_status.active_gate_index} -> "
+              f"{after.race_status.active_gate_index}")
+        # Settle back to a hover-ish command between checks.
+        _stream(bridge, lambda: bridge.send_velocity_ned(0.0, 0.0, 0.0), 1.5)
+    print("\n=== CONTROL CHECK done ===")
 
 
 def advance_check(bridge: MAVLinkBridge) -> None:
     print("=== ADVANCE CHECK ===")
     state = bridge.latest()
-    if not state.track_gates:
-        print("  no track_gates received — cannot run advance check")
-        return
-    gate0 = state.track_gates[0]
-    print(f"  targeting gate {gate0.gate_id} center {_fmt_vec(gate0.position_ned)}")
+    n_gates = len(state.track_gates)
+    print(f"  track header reports {n_gates} gate(s); poses are nulled, so we steer blind")
+    print("  by driving gently forward and watching the scoring signal.")
     bridge.arm()
     time.sleep(1.0)
 
-    gx, gy, gz = gate0.position_ned
     last_idx = state.race_status.active_gate_index
     last_time = state.race_status.last_gate_race_time
     print(f"  start active_gate_index={last_idx} last_gate_race_time={last_time}")
 
-    deadline = time.monotonic() + 20.0
+    deadline = time.monotonic() + 25.0
     while time.monotonic() < deadline:
-        bridge.send_position_ned(gx, gy, gz)
+        bridge.send_velocity_ned(1.0, 0.0, 0.0)
         rs = bridge.latest().race_status
         if rs.active_gate_index != last_idx or rs.last_gate_race_time != last_time:
             print(f"  [t={time.monotonic():.1f}] active_gate_index {last_idx}->"
@@ -155,15 +204,11 @@ def advance_check(bridge: MAVLinkBridge) -> None:
                   f"{rs.last_gate_race_time}  is_finished={rs.is_finished}")
             last_idx = rs.active_gate_index
             last_time = rs.last_gate_race_time
+        if rs.is_finished:
+            print("  race finished.")
+            break
         time.sleep(0.05)
     print("=== ADVANCE CHECK done ===")
-
-
-def _stream_position(bridge: MAVLinkBridge, x: float, y: float, z: float, seconds: float) -> None:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        bridge.send_position_ned(x, y, z)
-        time.sleep(0.05)
 
 
 def main() -> int:
@@ -174,9 +219,9 @@ def main() -> int:
     parser.add_argument("--duration", type=float, default=30.0,
                         help="observe duration in seconds")
     parser.add_argument("--control-check", action="store_true",
-                        help="arm + hold/step a position setpoint and report movement")
+                        help="arm and try each setpoint type; report IMU / index response")
     parser.add_argument("--advance-check", action="store_true",
-                        help="drive toward gate 0 and watch active_gate_index")
+                        help="drive forward and watch active_gate_index")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -189,14 +234,13 @@ def main() -> int:
         component_id=cfg.link.component_id,
         heartbeat_hz=cfg.link.heartbeat_hz,
     ) as bridge:
-        # Let some telemetry land before reporting.
-        time.sleep(2.0)
+        time.sleep(2.0)  # let some telemetry land before reporting
         if args.control_check:
             control_check(bridge)
         elif args.advance_check:
             advance_check(bridge)
         else:
-            observe(bridge, args.duration)
+            observe(bridge, cfg, args.duration)
     return 0
 
 
