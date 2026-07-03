@@ -64,8 +64,8 @@ def fake_sim_and_config(tmp_path):
     cfg_path = _make_test_config(tmp_path, port, runs_dir)
     proc = subprocess.Popen(
         [sys.executable, str(FAKE_SIM), "--quiet", "--config", str(cfg_path)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         cwd=str(REPO_ROOT),
     )
     try:

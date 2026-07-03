@@ -18,17 +18,32 @@ host = "0.0.0.0"
 port = 5600
 
 [fake_sim]
+# Mirrors AIGP_3379: emits only surviving telemetry (IMU, race status, poseless
+# track header, motor outputs) and integrates commanded motion. Attitude / local
+# position / odometry streams are disabled, matching the real sim.
 udp_url = "udpout:127.0.0.1:14550"
-heartbeat_hz = 2
-attitude_hz = 100
-imu_hz = 200
-odometry_hz = 50
-# Canned circular trajectory parameters.
-circle_radius_m = 5.0
-circle_speed_mps = 1.0
-circle_altitude_m = -2.0
 system_id = 1
 component_id = 1
+heartbeat_hz = 2
+imu_hz = 200
+race_status_hz = 5
+track_hz = 0.5
+physics_hz = 120
+# Commanded-motion model.
+start_altitude_m = -2.0
+velocity_tau_s = 0.3
+position_gain = 1.0
+max_speed_mps = 5.0
+capture_radius_m = 1.5
+race_start_delay_s = 1.0
+# Synthetic camera: opt-in smoke-test substrate (the real sim's camera is the
+# perception target). Enable with `--camera` or camera_enabled = true.
+camera_enabled = false
+camera_host = "127.0.0.1"
+camera_port = 5600
+camera_hz = 30
+camera_width = 640
+camera_height = 480
 
 [logging]
 level = "INFO"

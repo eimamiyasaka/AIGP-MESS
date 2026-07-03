@@ -35,8 +35,8 @@ def bridge_and_sim():
 
     proc = subprocess.Popen(
         [sys.executable, str(FAKE_SIM), "--quiet", "--udp-url", sim_url],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         cwd=str(REPO_ROOT),
     )
     try:
@@ -55,18 +55,19 @@ def bridge_and_sim():
             proc.wait(timeout=1.0)
 
 
-def test_telemetry_arrives(bridge_and_sim):
+def test_only_surviving_telemetry_arrives(bridge_and_sim):
+    """AIGP_3379 disables attitude/position/odometry; fake_sim must mirror that."""
     bridge = bridge_and_sim
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        snap = bridge.latest()
-        if snap.attitude_rpy is not None and snap.position_ned is not None:
+        if bridge.latest().imu_accel is not None:
             break
         time.sleep(0.05)
     snap = bridge.latest()
-    assert snap.attitude_rpy is not None, "no ATTITUDE received within 5 s"
-    assert snap.position_ned is not None, "no LOCAL_POSITION_NED received within 5 s"
     assert snap.imu_accel is not None, "no HIGHRES_IMU received within 5 s"
+    assert snap.attitude_rpy is None, "ATTITUDE should be disabled in AIGP_3379"
+    assert snap.position_ned is None, "LOCAL_POSITION_NED should be disabled in AIGP_3379"
+    assert snap.odom_position is None, "ODOMETRY should be disabled in AIGP_3379"
 
 
 def test_metrics_show_message_rates(bridge_and_sim):
@@ -81,7 +82,7 @@ def test_can_send_position_target(bridge_and_sim):
     bridge = bridge_and_sim
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        if bridge.latest().attitude_rpy is not None:
+        if bridge.latest().imu_accel is not None:
             break
         time.sleep(0.05)
     bridge.send_position_ned(0.0, 0.0, -2.0, yaw=0.0)

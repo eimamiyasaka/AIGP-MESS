@@ -22,16 +22,38 @@ class VisionConfig:
 
 @dataclass(frozen=True)
 class FakeSimConfig:
+    """Offline simulator stub config.
+
+    Mirrors ``AIGP_3379``: emits only the telemetry the real sim still publishes
+    (IMU, race status, poseless track header, motor outputs) and integrates
+    commanded motion. The disabled streams (attitude / local position / odometry)
+    and the old canned-circle knobs are intentionally gone. All fields default so
+    older/newer config files both load.
+    """
+
     udp_url: str
-    heartbeat_hz: float
-    attitude_hz: float
-    imu_hz: float
-    odometry_hz: float
-    circle_radius_m: float
-    circle_speed_mps: float
-    circle_altitude_m: float
-    system_id: int
-    component_id: int
+    system_id: int = 1
+    component_id: int = 1
+    heartbeat_hz: float = 2.0
+    imu_hz: float = 200.0
+    race_status_hz: float = 5.0
+    track_hz: float = 0.5
+    physics_hz: float = 120.0
+    # Commanded-motion model.
+    start_altitude_m: float = -2.0        # NED D the drone spawns/holds at
+    velocity_tau_s: float = 0.3           # first-order velocity lag
+    position_gain: float = 1.0            # position error -> velocity (1/s)
+    max_speed_mps: float = 5.0            # saturates commanded velocity
+    capture_radius_m: float = 1.5         # lateral tolerance for a gate pass
+    race_start_delay_s: float = 1.0       # race goes active this long after arming
+    # Synthetic camera (opt-in; the real sim's camera is the perception target,
+    # so this is only a smoke-test substrate, off by default).
+    camera_enabled: bool = False
+    camera_host: str = "127.0.0.1"
+    camera_port: int = 5600
+    camera_hz: float = 30.0
+    camera_width: int = 640
+    camera_height: int = 480
 
 
 @dataclass(frozen=True)
