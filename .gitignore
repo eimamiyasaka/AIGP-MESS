@@ -37,7 +37,7 @@ Thumbs.db
 *.swp
 
 # Docs
-docs/
+docs/eimadocs.md
 
 # Claude
 CLAUDE.md
