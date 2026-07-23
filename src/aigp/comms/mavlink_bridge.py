@@ -5,6 +5,7 @@ import struct
 import threading
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
 from typing import Any
 
 from pymavlink import mavutil
@@ -61,6 +62,7 @@ class MAVLinkBridge:
         heartbeat_hz: float = 2.0,
         telemetry_writer: Any | None = None,
         commands_writer: Any | None = None,
+        on_collision: Callable[[int, int, float], None] | None = None,
     ) -> None:
         self._udp_url = udp_url
         self._system_id = system_id
@@ -68,6 +70,9 @@ class MAVLinkBridge:
         self._heartbeat_hz = heartbeat_hz
         self._telemetry_writer = telemetry_writer
         self._commands_writer = commands_writer
+        # Called from the rx thread as (id, threat_level, impulse) per COLLISION
+        # message; id 1001 = gate, 1002 = environment.
+        self._on_collision = on_collision
 
         self._store = _VehicleStateStore()
         self._mav: Any = None
@@ -78,6 +83,7 @@ class MAVLinkBridge:
         # Track data chunk reassembly: transfer_id -> {seq: bytes}
         self._track_chunks: dict[int, dict[int, bytes]] = {}
         self._track_expected: dict[int, int] = {}
+        self._last_track_count: int | None = None
 
         self._counts: dict[str, int] = defaultdict(int)
         self._rx_times: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=200))
@@ -145,27 +151,34 @@ class MAVLinkBridge:
         self._command_long(_CMD_SIM_RESET)
 
     def send_rates(self, roll_rate: float, pitch_rate: float, yaw_rate: float,
-                   thrust: float) -> None:
+                   thrust: float, *, rads: bool = True) -> None:
         """Body-rate [rad/s] + normalised thrust setpoint. Lowest-latency control mode.
 
-        Rates are sent with the sim-3390 rad/s extension bit set, so they are
-        interpreted as physical rad/s rather than the legacy scaling.
+        With ``rads=True`` (default) the sim-3390 rad/s extension bit is set
+        (type_mask 144) and rates are interpreted as physical rad/s.
+        ``rads=False`` sends the standard mask (128) and gets the pre-3390
+        legacy scaling — only useful for the Phase 0 A/B calibration.
         """
         if self._mav is None:
             return
+        type_mask = (
+            _ATT_USE_RATES if rads
+            else mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE
+        )
         with self._send_lock:
             self._mav.mav.set_attitude_target_send(
                 self._boot_ms(),
                 self._mav.target_system,
                 self._mav.target_component,
-                _ATT_USE_RATES,
+                type_mask,
                 [1.0, 0.0, 0.0, 0.0],
                 roll_rate, pitch_rate, yaw_rate,
                 thrust,
             )
         self._log_cmd("SET_ATTITUDE_TARGET",
                       {"roll_rate": roll_rate, "pitch_rate": pitch_rate,
-                       "yaw_rate": yaw_rate, "thrust": thrust})
+                       "yaw_rate": yaw_rate, "thrust": thrust,
+                       "type_mask": type_mask})
 
     def send_attitude(self, q: tuple[float, float, float, float],
                       thrust: float) -> None:
@@ -370,6 +383,12 @@ class MAVLinkBridge:
         elif mtype == "COLLISION":
             log.info("collision id=%s threat=%s impulse=%.3f kg·m/s",
                      msg.id, msg.threat_level, msg.horizontal_minimum_delta)
+            if self._on_collision is not None:
+                try:
+                    self._on_collision(msg.id, msg.threat_level,
+                                       msg.horizontal_minimum_delta)
+                except Exception:
+                    log.exception("on_collision callback raised")
 
         if self._telemetry_writer is not None:
             try:
@@ -436,6 +455,11 @@ class MAVLinkBridge:
                     height=h,
                 ))
             self._store.update_track_gates(tuple(gates))
-            log.info("track data: %d gates received", len(gates))
+            # The sim retransmits track data continuously; only log a change.
+            if len(gates) != self._last_track_count:
+                log.info("track data: %d gates received", len(gates))
+                self._last_track_count = len(gates)
+            else:
+                log.debug("track data: %d gates received (unchanged)", len(gates))
         except struct.error as e:
             log.warning("track data parse error: %s", e)
