@@ -160,6 +160,19 @@ def control_check(bridge: MAVLinkBridge) -> None:
     time.sleep(1.0)
     print(f"  armed={bridge.latest().armed}")
 
+    print("  waiting for race_status.is_active before motion commands ...")
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        if bridge.latest().race_status.is_active:
+            break
+        time.sleep(0.1)
+    if not bridge.latest().race_status.is_active:
+        print("  WARNING: race did not become active within 15s; continuing anyway")
+    else:
+        print("  race is active; waiting 3s before starting control checks")
+        time.sleep(3.0)
+        print("  starting control checks")
+
     checks = [
         ("velocity 1 m/s north (send_velocity_ned)",
          lambda: bridge.send_velocity_ned(1.0, 0.0, 0.0)),
