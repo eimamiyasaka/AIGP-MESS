@@ -1,10 +1,21 @@
-# Sim Findings — `AIGP_3379` (VQ1 Phase 0)
+# Sim Findings — `AIGP_VQ1_3390` (VQ1 Phase 0)
 
 Measured ground truth from the live simulator, captured with `tools/probe.py`. Every later
 phase of `docs/plan.md` depends on these facts. The `AIGP_3379` update disabled most
 telemetry the old plan assumed (attitude, position, odometry, gate poses) — this doc
 confirms what actually survives. **Fill in the `> TODO` blocks from a real run; do not
 leave guesses.**
+
+> **Revision note (2026-07-23, `AIGP_3379` → `AIGP_VQ1_3390`).**
+> Sections **1 and 2 (received telemetry, camera) carry over unchanged** — the reference
+> client's receive path is byte-identical between `PyAIPilotExample-v2` and `-v4`, so
+> every measurement below still stands.
+> Section **3 (control authority) must be re-measured on 3390.** Two send-path bugs were
+> found and fixed after these numbers were taken: `send_motors` had its arguments in the
+> wrong order (motor commands were addressed to a nonexistent system, so "motors do
+> nothing" was never actually tested), and `send_rates` now sets the new 3390 `type_mask`
+> bit 16 for true rad/s body rates. Any §3 result predating that fix is void.
+> The content pak also changed, so the Phase 1 frame corpus must be recaptured.
 
 How this was captured:
 ```

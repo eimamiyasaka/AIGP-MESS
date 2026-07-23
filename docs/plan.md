@@ -1,7 +1,7 @@
-# VQ1 Completion Plan — Clear Every Gate in `AIGP_3379`
+# VQ1 Completion Plan — Clear Every Gate in `AIGP_VQ1_3390`
 
 **Goal:** Complete Virtual Qualifier 1. In a single uninterrupted, human-free run
-against the `AIGP_3379` simulator, fly the drone through **every gate of the race in
+against the `AIGP_VQ1_3390` simulator, fly the drone through **every gate of the race in
 order** until `race_status.is_finished` is true. **Time is explicitly not a priority** —
 reliability of completion is. We optimise for "finishes every time," not "finishes fast."
 
@@ -11,15 +11,20 @@ that bet** (see "What the sim update changed" below): the gate map and all pose 
 are gone. VQ1 is now a **vision + inertial** problem. This is a concrete, staged build
 order with tests and a hard success gate for every step.
 
+The subsequent `AIGP_VQ1_3390` update (2026-07-23) **did not change that strategy** — it
+changed the *control interface*. See "The 3390 update" below.
+
 ---
 
 ## What the sim update changed (`AIGP_3364` → `AIGP_3379`)
 
-Confirmed by diffing the reference client (`PyAIPilotExample` → `PyAIPilotExample-v2`).
-The new sim **disables every telemetry stream the old plan depended on.** From the v2
-client's own "PLEASE NOTE" annotations:
+Confirmed by diffing the reference client (`PyAIPilotExample` → `PyAIPilotExample-v2`),
+by live probing, and by the current technical spec (`docs/260624_Technical_Spec_0003.pdf`).
+The new VQ-style sim disables every telemetry stream the old plan depended on.
+**All of this still holds in `AIGP_VQ1_3390`** — the v4 reference client carries the same
+"telemetry has been disabled" / "gate poses nulled" annotations, byte-for-byte unchanged.
 
-| Stream | `AIGP_3379` status | What it broke |
+| Stream | `AIGP_VQ1_3390` status | What it broke |
 |---|---|---|
 | `ATTITUDE` | **disabled** | no orientation telemetry |
 | `LOCAL_POSITION_NED` | **disabled** | no position/velocity feedback |
@@ -30,14 +35,15 @@ client's own "PLEASE NOTE" annotations:
 
 - **`HIGHRES_IMU`** — body linear acceleration + angular rate (our only proprioception).
 - **FPV camera** — forward-facing JPEG frames over UDP 5600 (`VisionBridge`, header
-  `<IHHIIQ>`). **The only exteroceptive sensor.**
+  `<IHHIIQ>`). Spec cadence is 30 Hz at 640x360. **The only exteroceptive sensor.**
 - **Race status** (`ENCAPSULATED_DATA`, `<BQqqIq>`) — `active_gate_index`,
   `last_gate_race_time`, `race_start_boot_time_ms`, `race_finish_time_ns`,
   `is_active`/`is_finished`. The authoritative scoring signal still tells us which gate is
   next and when one is cleared. **We never have to *infer* a pass — but we must *find* the
   gate ourselves.**
-- **Track data header** — `num_gates` may still arrive even though per-gate poses are
-  nulled (confirm in Phase 0): tells us how many gates exist, not where.
+- **Track data header** — `num_gates` may arrive even though per-gate poses are nulled,
+  but the first real observe run reported `track header: 0 gate(s)`. Treat gate count as
+  unavailable until a later real run proves otherwise.
 - **`COLLISION`** — `id` (1001 = gate, 1002 = environment), `threat_level` (1–2),
   impulse magnitude (the `horizontal_minimum_delta` field, despite its name).
 - **`ACTUATOR_OUTPUT_STATUS`** — motor outputs. **`HEARTBEAT`** — armed state.
@@ -45,11 +51,67 @@ client's own "PLEASE NOTE" annotations:
 **Control outputs available** (the v2 client demonstrates all three; Phase 0 confirms
 which the sim actually honours and whether it stabilises internally):
 
-- `SET_ACTUATOR_CONTROL_TARGET` — direct motor (the v2 client's active default).
+- `SET_ACTUATOR_CONTROL_TARGET` — direct motor (the reference client's active default).
+  **Argument order corrected in v4** — see "The 3390 update".
 - `SET_ATTITUDE_TARGET` — attitude quaternion **or** body rates + collective thrust.
+  **As of 3390, set type_mask bit 16 to get true rad/s body rates.**
 - `SET_POSITION_TARGET_LOCAL_NED` — position and/or **velocity** setpoints (the v2 client
   shows a velocity-only example, "2 m/s forward").
 - `COMMAND_LONG` arm/disarm; new sim-reset command `MAVLINK_CMD_SIM_RESET = 31000`.
+
+**Known geometry / camera constants from `260624_Technical_Spec_0003.pdf`:**
+
+- Camera: 640x360, pinhole, no distortion, `fx=320`, `fy=320`, `cx=320`, `cy=180`.
+- Camera/body: same origin; camera is tilted 20° upward from body.
+- Gate outer boundary: 2.7 m x 2.7 m x 0.26 m.
+- Gate inner square: 1.5 m x 1.5 m x 0.26 m.
+- Drone chassis: 0.28 m x 0.28 m x 0.16 m.
+
+---
+
+## The 3390 update (`AIGP_3379` → `AIGP_VQ1_3390`, 2026-07-23)
+
+Confirmed by diffing the reference client (`PyAIPilotExample-v2` → `-v4`) and by
+inspecting the two builds. The scope is **narrow but load-bearing**: the strategy is
+unchanged, two send-path details are not.
+
+**Telemetry: nothing changed.** `mavlink_rx.py`, `vision_rx.py`, `main.py`, `setup.py`
+and `requirements.txt` are **identical** between v2 and v4. Attitude / local position /
+odometry are still disabled, gate poses are still nulled, `COLLISION` is still there,
+race status is still `<BQqqIq>`, the camera header is still `<IHHIIQ>`. Every Phase 0
+finding in `docs/sim_findings.md` about *received* data carries over unchanged.
+
+**1. `SET_ACTUATOR_CONTROL_TARGET` argument order was wrong in v2 (a bug fix).**
+The v2 client — and, because we mirrored it, `MAVLinkBridge.send_motors` — passed
+`(time_usec, target_system, target_component, group_mlx, controls)`. The pymavlink
+signature is `(time_usec, group_mlx, target_system, target_component, controls)`, so
+every motor command we have ever sent went out with `group_mlx=1`,
+`target_system=191`, `target_component=0` — addressed to nothing. **Any earlier
+conclusion that "motor control does not move the drone" is void; it was never tested.**
+Fixed in `send_motors`.
+
+**2. `SET_ATTITUDE_TARGET` body rates now have a real unit (the substantive change).**
+Sim revision 3390 adds a **non-standard extension bit, value 16**, to
+`type_mask`. Bits 8 and 16 are unused by the `ATTITUDE_TARGET_TYPEMASK` enum (which
+defines only 1/2/4/64/128), so the sim repurposes bit 16 as an opt-in flag:
+
+- **bit 16 set** → `body_roll/pitch/yaw_rate` are interpreted as documented physical
+  **rad/s**.
+- **bit 16 clear** → pre-3390 legacy scaling (units effectively undefined/uncalibrated).
+
+The v4 client sets it (`USE_RAD_PER_SEC_BODY_RATES = True`, "Recommended for new
+integrations"). `MAVLinkBridge.send_rates` now sends `128 | 16 = 144`. This matters
+directly for Phase 3: a rate controller can now be designed in real units instead of
+being empirically scaled against an unknown gain.
+
+**Build artefacts.** `DCGame-Win64-Shipping.exe` grew ~7 KB and
+`FlightSim-WindowsNoEditor.pak` grew ~633 KB (4.5738 GB → 4.5744 GB) — consistent with
+a small code change plus added VQ1 track/environment content. **The pak change means the
+Phase 1 frame corpus must be captured against 3390, not reused from 3379**; the VQ1
+course content may not be identical.
+
+**What this update does *not* change:** the sensor budget, the visual-servoing strategy,
+the phase order, or any success gate below. Phases 1–6 stand as written.
 
 ---
 
@@ -100,7 +162,8 @@ they were the old plan's foundation and now have no data to pass through.
 Every phase must respect these:
 
 - MAVLink v2 over UDP; heartbeat ≥ 2 Hz (already handled by `MAVLinkBridge`).
-- Command rate **50–120 Hz** (pipeline default 100 Hz).
+- Command rate **strictly below 100 Hz** per the current spec. The existing config default
+  is 100 Hz and should be lowered (for example to 90 Hz) before qualification-like runs.
 - Physics at 120 Hz; run cap **8 minutes** — abort cleanly if exceeded.
 - No GPS — local frame only. **The forward FPV camera is now the primary navigation
   sensor, not an unused extra.**
@@ -120,28 +183,53 @@ keyboard input after launch. Reproduced on **≥ 5 consecutive runs** (Phase 6).
 ## Phase 0 — Ground-truth & connectivity probe (re-measure the new sim)
 
 **Why first:** the old Phase 0 was never run against the real sim, and the update changed
-the facts underneath every later phase. We must observe, against `AIGP_3379`, exactly
+the facts underneath every later phase. We must observe, against `AIGP_VQ1_3390`, exactly
 what remains and how it behaves before building on it. Guessing wastes the most expensive
 resource (sim time).
 
+**Status after the 3390 update:** the *observe* half of Phase 0 is done and still valid
+(§1–2 of `sim_findings.md`; telemetry is byte-identical in v4). The *control-authority*
+half — §3, the single most important open question — was never completed, **and the two
+send-path bugs above mean it could not have produced a valid answer.** Phase 0 is
+therefore re-opened with a narrowed scope: re-run `--control-check` against 3390 with the
+corrected `send_motors` and rad/s `send_rates`, and capture the frame corpus against the
+new pak.
+
 **Implementation**
 - Update `tools/probe.py` for the new telemetry budget:
-  - `--observe`: report `bridge.metrics()` rates (expect IMU + race status + heartbeat,
-    and **confirm attitude/position/odometry are absent**); print whether `num_gates`
-    arrives and whether per-gate poses are nulled; print race status over time; count
-    `COLLISION` and dump its fields.
-  - **Camera check (new):** stand up the `VisionBridge` and report FPV frame rate,
-    resolution, and that frames decode — the camera is now mission-critical.
-  - `--control-check` (**revised, the key new unknown**): for each candidate setpoint
-    type — `send_velocity_ned`, `send_attitude` (rates+thrust), `send_motors` — command a
+  - default observe mode (`uv run python tools/probe.py --duration 30`): report
+    `bridge.metrics()` rates (expect IMU + race status + heartbeat, and **confirm
+    attitude/position/odometry are absent**); print whether `num_gates` arrives and
+    whether per-gate poses are nulled; print race status over time; count `COLLISION` and
+    dump its fields.
+  - **Camera check:** stand up the `VisionBridge` and report that frames decode. The spec
+    says 30 Hz at 640x360; the first probe reported decoded frames at ~480-510 Hz.
+    Our reassembly logic has since been checked line-by-line against the reference
+    `vision_rx.py` (identical in v2 and v4) and is **functionally equivalent** — so the
+    discrepancy is not a divergence from the reference. It is either a genuine
+    uncapped-render stream or duplicate frames being counted twice.
+    **Settle it cheaply:** count *distinct* `frame_id`s (and log min/max/gaps) rather than
+    completed decodes. If unique-frame rate ≈ 30 Hz, we are decoding duplicates and should
+    de-duplicate by `frame_id`; if it is ≈500 Hz, the stream really is uncapped and
+    perception should sample it down rather than try to keep up.
+  - **Frame corpus must be recaptured on 3390** — the pak changed, so 3379 frames are not
+    a safe Phase 1 fixture set.
+  - `--control-check` (**the key open unknown**): for each candidate setpoint
+    type — `send_velocity_ned`, `send_rates` (rates+thrust), `send_motors` — command a
     gentle input and report, *from the camera and IMU* (we have no position telemetry),
     whether the drone responds and whether it **self-stabilises** (does a zero-velocity /
     hover-thrust command hold attitude, or does it tumble?). This decides how much of
     Phases 2–3 we must build ourselves.
+    **Must be re-run on 3390 with the corrected send path** (both bugs above sat squarely
+    in this check's send calls). Additionally, now that rates have a real unit, record the
+    *observed gyro response to a known commanded rate* — commanding 0.5 rad/s should read
+    back ≈0.5 rad/s on `HIGHRES_IMU` gyro if bit 16 is honoured. That single number both
+    confirms the extension bit works and calibrates the Phase 3 rate loop.
+    Worth also sampling bit 16 clear vs. set to see how large the legacy scaling error was.
   - `--advance-check`: arm, drive gently forward, and watch `active_gate_index` /
     `last_gate_race_time` to confirm the pass condition and that the index sequence is the
     fly order.
-- **Phase 0b — make `fake_sim` a faithful `AIGP_3379` mirror.** It currently emits
+- **Phase 0b — make `fake_sim` a faithful `AIGP_VQ1_3390` mirror.** It currently emits
   odometry, local position, and full gate poses — all now *wrong*. Update it to: stop
   emitting the disabled streams (or emit them nulled exactly as the sim does), keep IMU +
   race status + (poseless) track header, model arming, and advance `active_gate_index`
@@ -155,11 +243,15 @@ resource (sim time).
 **Success gate**
 - A committed `docs/sim_findings.md` answering, with observed evidence:
   1. Exact surviving telemetry set + rates; confirmation that attitude/position/odometry
-     are gone and gate poses are nulled; whether `num_gates` is available.
+     are gone; whether any nonzero `num_gates` is available. First observe run: no
+     attitude/position/odometry, camera decoded, and `track header: 0 gate(s)`.
   2. **Which control setpoint type actually moves the drone, and whether the sim
      stabilises internally** (the single most important finding — it sizes Phases 2–3).
-  3. Camera: frame rate, resolution, and what a gate looks like in-frame (the perception
-     target).
+     Measured on 3390 with the corrected send path, plus the commanded-vs-observed
+     body-rate number that validates the rad/s extension bit.
+  3. Camera: decoded frame evidence and what a gate looks like in-frame (the perception
+     target). Resolution/intrinsics are known from spec; frame-cadence resolved by the
+     unique-`frame_id` count.
   4. The precise `active_gate_index` advance condition and what `is_finished` looks like.
   5. Whether collisions reset / freeze / penalise, and whether a reset rewinds
      `active_gate_index`.
@@ -179,13 +271,15 @@ is. Everything downstream consumes its output. This is the load-bearing new subs
 - Start with a **classical CV** detector (no training data, fast to iterate): the AIGP
   gates are visually distinctive (lit/coloured rectangular frames). Pipeline: colour /
   edge segmentation → quad/contour detection → rank candidates → pick the gate to fly.
-  Convert the chosen quad's image centre to a bearing via the camera intrinsics, and its
-  apparent size to a coarse range (gate true size unknown post-update → range is relative;
-  calibrate the scale empirically in Phase 6).
-- Camera intrinsics (FoV / focal length) go in `[perception]` config; if unknown from the
-  spec, estimate from probe frames in Phase 0.
+  Convert the chosen quad's image centre to a bearing using the spec intrinsics
+  (`fx=fy=320`, `cx=320`, `cy=180`) and camera 20° upward tilt. Use apparent size for a
+  coarse range estimate against the known 1.5 m inner square / 2.7 m outer boundary, then
+  calibrate the practical scale empirically in Phase 6.
+- Camera intrinsics and gate dimensions go in `[perception]` config so tests and tuning do
+  not hard-code them.
 - Keep it deterministic and CPU-cheap (must run at camera rate without starving the
-  command loop — `VisionBridge` already runs perception off the main thread).
+  command loop. Design for the spec's 30 Hz camera stream; investigate the current probe's
+  much higher decoded-frame count separately).
 - A learned detector (e.g. a small YOLO) is a **fallback** only if classical CV proves
   unreliable on real frames; deferred unless Phase 1's gate fails.
 
@@ -194,7 +288,7 @@ is. Everything downstream consumes its output. This is the load-bearing new subs
   assert it returns a plausible gate bbox/centre for frames with a gate, and nothing for
   empty frames. Tolerances on centre/size, not exact pixels.
 - Pure-function tests for the pixel→bearing and size→range mappings against hand-computed
-  values for a known intrinsic.
+  values for the spec intrinsics and known gate sizes.
 
 **Success gate**
 - On a folder of real-sim frames spanning approach/centre/edge views, the detector finds
@@ -250,8 +344,11 @@ estimate, since there is no position telemetry to close on.
   vertical, yaw-rate) → `SET_POSITION_TARGET_LOCAL_NED` velocity (or body-frame
   equivalent). Keep it if it meets the gate.
 - **Fallback path (if the sim only honours attitude/motor):** a cascaded loop — desired
-  velocity → desired attitude (tilt) + thrust → `send_attitude` (rates+thrust) or
-  `send_motors`, using the Phase 2 attitude/velocity estimate. Include speed caps
+  velocity → desired attitude (tilt) + thrust → `send_rates` (rates+thrust) or
+  `send_motors`, using the Phase 2 attitude/velocity estimate. As of 3390 the rate
+  command is in **true rad/s** (extension bit 16), so this loop can be designed against
+  physical units rather than an empirically-fitted unknown gain — a meaningful
+  simplification versus what this plan originally assumed. Include speed caps
   (small — reliability over speed), a "hold/hover" command for the search and post-pass
   phases, anti-windup on any integral term, and a defined command-loss hold.
 - All gains/caps in `[control]` config — no code edits to tune.
@@ -349,7 +446,7 @@ human input and a structured summary — the VQ1 deliverable.
   `stop_reason` and that the drone is left disarmed/holding.
 
 **Success gate (THE VQ1 GOAL)**
-- A single command against the **real `AIGP_3379` sim** produces a run where every gate is
+- A single command against the **real `AIGP_VQ1_3390` sim** produces a run where every gate is
   cleared, `race_status.is_finished` is true, and `summary.json` reports
   `stop_reason == "race_finished"` with `gates_passed == gates_total` — start to finish
   with **no human interaction**, within the 8-minute cap. Offline end-to-end + abort tests
@@ -425,6 +522,14 @@ commands, summary, and now saved frames/detections) — the replay substrate for
   low, slow the approach speed (time isn't scored) to keep control stable.
 - **Collision = hard reset.** If a clip rewinds `active_gate_index`, the mission must
   detect the reset and restart cleanly (Phase 5 terminal handling).
+- **Further sim revisions mid-build.** Two updates (3379, 3390) have landed during this
+  project, and each invalidated work. Mitigation: keep the reference-client diff
+  (`PyAIPilotExample-vN`) as the first thing checked on any new drop, keep our send path a
+  thin, auditable mirror of it, and keep sim-revision-specific constants (like the rad/s
+  extension bit) named and commented so the next delta is a one-line change.
+- **The VQ1 track content changed in 3390** (pak grew ~633 KB). Gate appearance, lighting,
+  or course layout may differ from 3379 — do not carry perception tuning or frame fixtures
+  across the revision boundary without re-validating.
 
 ---
 
@@ -432,7 +537,7 @@ commands, summary, and now saved frames/detections) — the replay substrate for
 
 | Phase | Deliverable | Hard gate |
 |---|---|---|
-| 0  | Re-measured `tools/probe.py` + camera/frame corpus, `docs/sim_findings.md`, `AIGP_3379`-faithful `fake_sim` | New sim facts documented; probe runs on real sim + `fake_sim` |
+| 0  | Re-measured `tools/probe.py` + camera/frame corpus, `docs/sim_findings.md`, `AIGP_VQ1_3390`-faithful `fake_sim` | New sim facts documented; probe runs on real sim + `fake_sim` |
 | 1  | `GateDetector` (FPV gate detection) | Detects gate on real-sim frame corpus; bearing/range maps unit-tested |
 | 2  | `InertialVisualEstimator` | Attitude/heading + body-velocity tracks synthetic IMU within tolerance, bounded drift |
 | 3  | Inner-loop `Controller` (velocity or attitude/motor) | Hover hold + gentle translate, no position feedback, real sim + offline |
