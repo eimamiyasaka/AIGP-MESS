@@ -86,6 +86,13 @@ class VisionBridge:
             entry = frames[frame_id]
             if len(entry["chunks"]) == total_chunks:
                 frames.pop(frame_id)
+                # A completed frame supersedes any older ones still missing
+                # chunks; evict them so the dict cannot grow without bound.
+                stale = [fid for fid in frames if fid < frame_id]
+                for fid in stale:
+                    del frames[fid]
+                if stale:
+                    log.debug("evicted %d stale incomplete frame(s)", len(stale))
                 jpeg = bytearray()
                 complete = True
                 for i in range(total_chunks):
