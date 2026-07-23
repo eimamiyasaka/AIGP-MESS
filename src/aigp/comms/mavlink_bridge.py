@@ -21,8 +21,16 @@ _CMD_SIM_RESET = 31000
 # SET_POSITION_TARGET_LOCAL_NED type_mask: position + yaw only
 _POS_USE_POS_YAW = 0b0000_1011_1111_1000
 
-# SET_ATTITUDE_TARGET type_mask flags
-_ATT_USE_RATES = mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE
+# SET_ATTITUDE_TARGET type_mask flags.
+#
+# Sim revision 3390 adds a non-standard extension bit (16 — unused by the
+# ATTITUDE_TARGET_TYPEMASK enum, which only defines 1/2/4/64/128). Setting it
+# makes the sim interpret body_*_rate as documented physical rad/s. Without it
+# the sim keeps the pre-3390 legacy scaling. New integrations should opt in.
+_ATT_DCL_BODY_RATES_RADS = 16
+_ATT_USE_RATES = (
+    mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE | _ATT_DCL_BODY_RATES_RADS
+)
 _ATT_USE_ATTITUDE = 0b00000111
 
 _FRAME_NED = mavutil.mavlink.MAV_FRAME_LOCAL_NED
@@ -138,7 +146,11 @@ class MAVLinkBridge:
 
     def send_rates(self, roll_rate: float, pitch_rate: float, yaw_rate: float,
                    thrust: float) -> None:
-        """Body-rate + thrust setpoint. Lowest-latency control mode."""
+        """Body-rate [rad/s] + normalised thrust setpoint. Lowest-latency control mode.
+
+        Rates are sent with the sim-3390 rad/s extension bit set, so they are
+        interpreted as physical rad/s rather than the legacy scaling.
+        """
         if self._mav is None:
             return
         with self._send_lock:
@@ -226,9 +238,9 @@ class MAVLinkBridge:
         with self._send_lock:
             self._mav.mav.set_actuator_control_target_send(
                 int(time.time() * 1e6),
+                0,  # group_mlx — must precede the target ids (fixed in client v4)
                 self._mav.target_system,
                 self._mav.target_component,
-                0,
                 [fl, fr, bl, br, 0.0, 0.0, 0.0, 0.0],
             )
         self._log_cmd("SET_ACTUATOR_CONTROL_TARGET", {"fl": fl, "fr": fr, "bl": bl, "br": br})
