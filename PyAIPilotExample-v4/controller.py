@@ -19,9 +19,9 @@ def update_motor_control(mavlink_conn, system_boot_ms):
     motor_rpms = [MOTOR_FRONT_LEFT, MOTOR_FRONT_RIGHT, MOTOR_BACK_LEFT, MOTOR_BACK_RIGHT, 0, 0, 0, 0]
     mavlink_conn.mav.set_actuator_control_target_send(
         int(time.time() * 1e6),
+        0,
         mavlink_conn.target_system,
         mavlink_conn.target_component,
-        0,
         motor_rpms
     )
 
@@ -33,8 +33,18 @@ ROLL_RATE  = 0.0
 YAW_RATE   = 0.0
 THRUST     = 0.6    # 0.0 - 1.0
 
+#
+# Simulator revision 3390
+# Extension bit in SET_ATTITUDE_TARGET.type_mask (bits 8 and 16 are unused by the standard ATTITUDE_TARGET_TYPEMASK enum) 
+# Set it to have the sim correctly interpret body_rates as the documented physical rad/s 
+# Leave it continue to with legacy behaviour
+ATTITUDE_TARGET_TYPEMASK_DCL_BODY_RATES_RADS = 16
+# Opt into corrected interpretration of rad/s body rates. Recommended for new integrations!
+USE_RAD_PER_SEC_BODY_RATES = True
+
 RATES_ATTITUDE_MASK = (
     mavutil.mavlink.ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE
+    | (ATTITUDE_TARGET_TYPEMASK_DCL_BODY_RATES_RADS if USE_RAD_PER_SEC_BODY_RATES else 0)
 )
 
 def update_attitude_flight_control(mavlink_conn, system_boot_ms):

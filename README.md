@@ -19,7 +19,7 @@ This archive contains the official AI-GP flight simulator environment for Window
 * Execution: Launch the simulator by running FlightSim.exe from the unzipped root folder.
 * Authentication: Access the virtual qualifier within the simulator by logging in with your official simulator account credentials.
 
-## 2. PyAIPilotExample.zip (The Code Template)
+## 2. PyAIPilotExample-v2.zip (The Code Template)
 This archive provides a starter template to help you interface with the simulator and write your autonomous flight algorithms.
 
 * Environment: Tested and verified on Python 3.14.2.
