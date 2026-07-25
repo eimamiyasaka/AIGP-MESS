@@ -12,6 +12,17 @@
 > gates) but visual servoing gains pose ground truth. Camera is confirmed 30 Hz unique
 > (each frame sent twice). Until the rewrite lands, read every "we have no
 > attitude/position telemetry" claim below with this note in mind.
+>
+> **Session 2 addendum (2026-07-25, control authority measured — `sim_findings.md`
+> §3):** the sim's **body-rate + thrust interface tracks exactly** (internal rate
+> controller; always set bit 16 — the legacy scaling is inverted and ~2.6x);
+> **velocity setpoints are broken** (undamped runaway, no braking — do not fly them);
+> motors work. Attitude holds at zero rates but there is **no velocity damping** —
+> the outer velocity/position loops are ours to build on the live pose telemetry.
+> Phase 3 is therefore a cascaded position/velocity → rates+thrust controller.
+> Reset (31000) is cheap and reliable. **num_gates = 6** (track data arrives at race
+> start / after reset); whether gate poses are real or nulled is the top open
+> question — if real, Phases 1/4 shrink dramatically.
 
 **Goal:** Complete Virtual Qualifier 1. In a single uninterrupted, human-free run
 against the `AIGP_VQ1_3390` simulator, fly the drone through **every gate of the race in

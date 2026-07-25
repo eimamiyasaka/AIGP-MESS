@@ -115,17 +115,52 @@ camera: total=3566 (59.4 fps)  unique=1785 (29.7 fps)  duplicates=1781
 - Camera intrinsics: per spec (`fx=fy=320`, `cx=320`, `cy=180`, no distortion);
   nothing observed contradicts it.
 
-## 3. Control authority — what moves the drone, and does it self-stabilise
+## 3. Control authority — measured on 3390 (2026-07-25, first `--control-check` run)
 
-> TODO — paste the `--control-check` summary for each setpoint type.
+**Caveat on numbers below:** the run's first section (velocity setpoint) put the drone
+into a ~30 m/s undamped runaway that contaminated every later section (it ended 1,850 m
+above the course). Qualitative findings are solid; the starred quantities need one clean
+re-run with the reset-isolated check.
 
-- Does `SET_POSITION_TARGET_LOCAL_NED` **velocity** move the drone? `> TODO`
-- Does `SET_ATTITUDE_TARGET` (rates + thrust) move it? `> TODO`
-- Does `SET_ACTUATOR_CONTROL_TARGET` (motor) move it? `> TODO`
-- **Does the sim self-stabilise** — does a hover/zero-velocity command hold attitude, or
-  does it tumble? `> TODO — THE key finding; sizes Phases 2–3`
-- Arm/mode handshake required (arm only, or SET_MODE/offboard)? `> TODO`
-- Reset command `MAVLINK_CMD_SIM_RESET = 31000` — observed effect? `> TODO`
+- **`SET_ATTITUDE_TARGET` rates + thrust: HONOURED, PRECISELY — this is our control
+  path.** Commanded 0.5 rad/s read back as mean gyro **0.500** on pitch and **0.500**
+  on roll (exact tracking → the sim runs an internal body-rate controller). Yaw read
+  back 0.433* (re-measure clean). Zero rates → gyro ≈ 0, attitude holds, no tumble
+  (gyro_peak 0.386 over a 10 s dwell mid-runaway).
+- **Bit-16 A/B (yaw 0.5 rad/s): legacy mask 128 gave −1.115 vs 0.433 with mask 144 —
+  ratio −2.57: the legacy scaling is inverted AND ~2.6x.** Never send rates without
+  bit 16.
+- **`SET_POSITION_TARGET_LOCAL_NED` velocity: BROKEN / not velocity tracking.**
+  A 4 s "1 m/s nose-forward" command produced ~15 m/s horizontal and −28 m/s vertical
+  velocity (position 0 → (36, −3, −97)); a following 10 s zero-velocity command did
+  **not** brake it — momentum persisted undamped for the rest of the run. Direction of
+  motion did not match the commanded NED vector either. Do not use for flight.
+- **`SET_ACTUATOR_CONTROL_TARGET` motors: HONOURED.** Collective 0.70 echoed exactly in
+  `ACTUATOR_OUTPUT_STATUS` (0.70 x4). Differential FL/FR=0.75 vs BL/BR=0.65 produced a
+  strong pitch-axis response, mean gyro y = **−3.18 rad/s*** — pitch-axis mapping
+  confirmed; the sign implies our assumed FL/FR/BL/BR ordering may be front/back
+  swapped (re-measure clean from rest).
+- **Self-stabilisation: rate-level only.** The sim holds attitude under zero rates but
+  provides **no velocity damping / no drag deceleration** — momentum persists until
+  countered. Outer loops (velocity, position) are ours to close, on the live pose
+  telemetry.
+- Hover thrust*: the sweep ran mid-runaway and is unusable; at thrust 0.70 with zero
+  rates, |specific force| ≈ 9.34 (slightly below g) → true hover ≈ 0.70–0.75. The
+  reworked check measures liftoff thrust from rest instead.
+- Arm/mode handshake: none needed — the VQ auto-arms; no SET_MODE/offboard handshake
+  was sent at any point and every honoured command worked.
+- `ODOMETRY` velocity appears to be **body-frame** (child frame), while
+  `LOCAL_POSITION_NED` velocity is world-NED — the two disagreed exactly as that
+  convention predicts during the runaway. Use LOCAL_POSITION_NED for world velocity.
+- Reset command `MAVLINK_CMD_SIM_RESET = 31000`: **works, cheap (~2 s), reliable.**
+  Timer restarts (`race_start_boot_time_ms` 37845 → 3298), drone respawns on the pad
+  (visually confirmed), **stays armed** (no re-arm needed), `active_gate_index` and
+  `last_gate_race_time` unchanged, `is_active` stays True.
+- **Track data arrives after a reset: `track data: 6 gates received`.** Session 1 saw
+  0 gates only because we connected mid-session — the sim transmits track data at race
+  start. **num_gates = 6.** Whether the per-gate poses are real or nulled was not
+  printed by this probe version — the reworked check prints them; this is the single
+  most valuable open question (real poses ⇒ waypoint flying is back on the table).
 
 ## 4. Gate clearing & finish
 
@@ -138,10 +173,16 @@ camera: total=3566 (59.4 fps)  unique=1785 (29.7 fps)  duplicates=1781
 
 ## 5. Collisions
 
-- Are `COLLISION` messages emitted? None observed during the passive 30 s observe run.
-- Fields: `id` (1001 gate / 1002 environment), `threat_level` (1–2), impulse magnitude — observed values? `> TODO`
-- On a clip/crash, does the sim reset / freeze / penalise? `> TODO`
-- If it resets, does `active_gate_index` rewind (Phase 5 must detect this)? `> TODO`
+- Are `COLLISION` messages emitted? **Yes** — one observed during the Session 2 runaway:
+  `id=1002 (environment) threat_level=2 impulse=34.263 kg·m/s`.
+- On that environment hit: the sim did **not** reset or freeze, `active_gate_index` did
+  **not** rewind (0 before and after), the race stayed active, and the drone kept
+  flying (tumbled through it — gyro peak 14.3 rad/s). At minimum, a threat-2
+  environment clip is survivable and non-terminal.
+- Gate collisions (`id=1001`) not yet observed — deliberate gate-clip test still TODO
+  (Session 4).
+- Whether collisions incur a score/time penalty is not observable from telemetry;
+  assume unknown.
 
 ---
 
