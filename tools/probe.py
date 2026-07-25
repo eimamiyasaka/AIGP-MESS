@@ -49,8 +49,6 @@ from aigp.state.vehicle_state import VehicleState  # noqa: E402
 # Streams the old sim sent that the VQ-style sim disables. The probe asserts absence.
 _DISABLED_STREAMS = ("ATTITUDE", "LOCAL_POSITION_NED", "ODOMETRY")
 
-_G = 9.81  # expected |specific force| at rest and in steady hover [m/s^2]
-
 
 def _fmt_vec(v: tuple[float, ...] | None, nd: int = 2) -> str:
     if v is None:
@@ -63,12 +61,6 @@ def _mean_vec(vs: list[tuple[float, float, float]]) -> tuple[float, float, float
         return None
     n = len(vs)
     return (sum(v[0] for v in vs) / n, sum(v[1] for v in vs) / n, sum(v[2] for v in vs) / n)
-
-
-def _mag(v: tuple[float, float, float] | None) -> float:
-    if v is None:
-        return 0.0
-    return (v[0] ** 2 + v[1] ** 2 + v[2] ** 2) ** 0.5
 
 
 class _FrameCounter:
@@ -310,8 +302,26 @@ def _stream_sample(bridge: MAVLinkBridge, send, seconds: float,
     return {"accel": _mean_vec(accels), "gyro": _mean_vec(gyros), "gyro_peak": gyro_peak}
 
 
-def _settle(bridge: MAVLinkBridge, seconds: float = 3.0) -> None:
-    _stream(bridge, lambda: bridge.send_velocity_ned(0.0, 0.0, 0.0), seconds)
+def _reset_and_settle(bridge: MAVLinkBridge, wait_s: float = 3.0) -> None:
+    """Reset the sim to a clean pad state between experiments.
+
+    Session 2 (2026-07-25) showed resets are cheap and reliable: the timer
+    restarts, the drone respawns on the pad still armed, and the gate index
+    holds. Isolating every experiment behind a reset prevents the state
+    contamination that poisoned the first control-check run.
+    """
+    bridge.reset_sim()
+    time.sleep(wait_s)
+    bridge.arm()  # no-op on the real sim (auto-armed); fake_sim needs it after reset
+    s = bridge.latest()
+    print(f"  [reset] armed={s.armed} start_ms={s.race_status.race_start_boot_time_ms} "
+          f"pos_ned={_fmt_vec(s.position_ned)}")
+
+
+def _takeoff(bridge: MAVLinkBridge, hover: float, seconds: float = 1.5) -> None:
+    """Lift off the pad with rates+thrust so rotation checks run airborne."""
+    _stream(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, min(hover + 0.10, 1.0)),
+            seconds)
 
 
 def _forward_ned(bridge: MAVLinkBridge, speed: float = 1.0) -> tuple[float, float]:
@@ -344,85 +354,85 @@ def _wait_race_active(bridge: MAVLinkBridge, timeout: float = 15.0) -> None:
 
 def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
                   hover_thrust_override: float | None = None) -> None:
-    print("=== CONTROL CHECK ===")
-    print("  No position/attitude telemetry — response is judged from the IMU,")
-    print("  active_gate_index, and (on the real sim) the camera / sim window.")
-    print("  If a section ends with the drone tumbled or displaced, run --reset-check")
-    print("  and repeat that section: results from a bad initial condition are worthless.\n")
+    print("=== CONTROL CHECK (isolated experiments, fresh reset each) ===")
+    print("  Session-2 findings baked in: velocity setpoints run away (a 4 s command")
+    print("  left ~30 m/s of undamped momentum), so rates+thrust experiments come first")
+    print("  and the velocity/position probes are short final sections. Live pose")
+    print("  telemetry is printed as ground truth. Watch the sim window throughout.\n")
     bridge.arm()
     time.sleep(1.0)
     print(f"  armed={bridge.latest().armed}")
     _wait_race_active(bridge)
 
-    # -- 1. velocity setpoint ------------------------------------------------
-    vn, ve = _forward_ned(bridge, 1.0)
-    print(f"\n-- [1/7] velocity setpoint: 1 m/s along current nose direction "
-          f"(vn={vn:.2f}, ve={ve:.2f}) for 4 s")
-    _print_pose(bridge.latest())
-    r = _stream_sample(bridge, lambda: bridge.send_velocity_ned(vn, ve, 0.0), 4.0)
-    print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
-          f"gyro_peak={r['gyro_peak']:.3f}")
-    _print_pose(bridge.latest())
-    _settle(bridge)
+    # -- 1. fresh state + track data -----------------------------------------
+    print("\n-- [1/7] fresh reset: pad state and track data")
+    print("  (3390 transmits track data after a reset — are the gate poses real or nulled?)")
+    _reset_and_settle(bridge)
+    s = bridge.latest()
+    _print_pose(s)
+    _print_gates(s)
 
-    # -- 2. zero-velocity dwell ----------------------------------------------
-    print("\n-- [2/7] self-stabilisation dwell: zero velocity for 10 s")
-    print("  (does gyro stay near zero, or drift/oscillate? watch the sim window too)")
-    r = _stream_sample(bridge, lambda: bridge.send_velocity_ned(0.0, 0.0, 0.0),
-                       10.0, settle_frac=0.0)
-    print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
-          f"gyro_peak={r['gyro_peak']:.3f}")
-    _print_pose(bridge.latest())
-
-    # -- 3. hover-thrust sweep -----------------------------------------------
-    print("\n-- [3/7] hover-thrust sweep: zero rates (rad/s mask), thrust 0.30 -> 0.70")
-    best_thrust: float | None = None
-    best_err = float("inf")
-    for i in range(9):
+    # -- 2. thrust sweep from rest --------------------------------------------
+    print("\n-- [2/7] thrust sweep from rest: 0.30 -> 0.80, 2 s each, stop once airborne")
+    print("  (ground contact pins the drone until thrust exceeds weight, so the first")
+    print("   step that lifts it brackets the hover thrust)")
+    liftoff: float | None = None
+    for i in range(11):
         thrust = 0.30 + 0.05 * i
-        r = _stream_sample(bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 3.0)
-        mag = _mag(r["accel"])
-        err = abs(mag - _G)
-        pos = bridge.latest().position_ned
-        print(f"  thrust={thrust:.2f}  mean accel={_fmt_vec(r['accel'])} |a|={mag:.2f}  "
-              f"mean gyro={_fmt_vec(r['gyro'], 3)}  pos_ned={_fmt_vec(pos)}")
-        if r["accel"] is not None and err < best_err:
-            best_err = err
-            best_thrust = thrust
-    hover = hover_thrust_override if hover_thrust_override is not None else best_thrust
+        r = _stream_sample(bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 2.0)
+        s = bridge.latest()
+        z = s.position_ned[2] if s.position_ned is not None else float("nan")
+        vz = s.velocity_ned[2] if s.velocity_ned is not None else float("nan")
+        print(f"  thrust={thrust:.2f}  z={z:7.2f}  vz={vz:6.2f}  "
+              f"mean accel={_fmt_vec(r['accel'])}")
+        if liftoff is None and z < -0.3:
+            liftoff = thrust
+        if z < -5.0:
+            print("  clearly airborne; stopping sweep")
+            break
+    hover = hover_thrust_override if hover_thrust_override is not None else liftoff
     if hover is None:
-        hover = 0.5
-        print("  WARNING: no IMU samples during sweep; falling back to hover=0.50")
-    print(f"  hover thrust estimate: {hover:.2f} "
-          f"(|specific force| closest to g={_G}; sanity-check against the sim window —")
-    print("   a drone resting on the ground also reads |a|=g, so confirm it actually lifts)")
-    _settle(bridge)
+        hover = 0.70
+        print("  WARNING: no liftoff detected up to 0.80; using fallback hover=0.70")
+    else:
+        print(f"  liftoff at thrust≈{liftoff:.2f}; using hover={hover:.2f} for later sections")
 
-    # -- 4. per-axis rate calibration ----------------------------------------
-    print("\n-- [4/7] rate calibration: 0.5 rad/s per axis at hover thrust, 3 s each")
-    print("  (yaw first — it spins in place, the safe axis to learn sign/axis mapping on)")
+    # -- 3. attitude-hold dwell ------------------------------------------------
+    print(f"\n-- [3/7] attitude-hold dwell: takeoff, then zero rates at "
+          f"hover={hover:.2f} for 8 s")
+    _reset_and_settle(bridge)
+    _takeoff(bridge, hover)
+    r = _stream_sample(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover),
+                       8.0, settle_frac=0.0)
+    print(f"  mean gyro={_fmt_vec(r['gyro'], 3)} gyro_peak={r['gyro_peak']:.3f} "
+          f"mean accel={_fmt_vec(r['accel'])}")
+    _print_pose(bridge.latest())
+
+    # -- 4. per-axis rate calibration ------------------------------------------
+    print("\n-- [4/7] rate calibration: 0.5 rad/s per axis for 2 s, fresh reset each")
     axes = [
         ("yaw",   (0.0, 0.0, 0.5)),
         ("pitch", (0.0, 0.5, 0.0)),
         ("roll",  (0.5, 0.0, 0.0)),
     ]
     for name, (rr, pr, yr) in axes:
+        _reset_and_settle(bridge)
+        _takeoff(bridge, hover)
         r = _stream_sample(
             bridge,
-            lambda rr=rr, pr=pr, yr=yr: bridge.send_rates(rr, pr, yr, hover), 3.0)
-        print(f"  {name:5s}: commanded 0.5 rad/s -> mean gyro={_fmt_vec(r['gyro'], 3)} "
-              f"(readback ~0.5 on the matching axis means bit 16 is honoured)")
-        _print_pose(bridge.latest())
-        _settle(bridge)
+            lambda rr=rr, pr=pr, yr=yr: bridge.send_rates(rr, pr, yr, hover), 2.0)
+        print(f"  {name:5s}: commanded 0.5 rad/s -> mean gyro={_fmt_vec(r['gyro'], 3)}")
 
-    # -- 5. rad/s extension bit A/B ------------------------------------------
+    # -- 5. rad/s extension bit A/B --------------------------------------------
     print("\n-- [5/7] bit-16 A/B: yaw 0.5 rad/s with type_mask 144 (set) vs 128 (clear)")
+    _reset_and_settle(bridge)
+    _takeoff(bridge, hover)
     r_set = _stream_sample(
-        bridge, lambda: bridge.send_rates(0.0, 0.0, 0.5, hover, rads=True), 3.0)
-    _settle(bridge)
+        bridge, lambda: bridge.send_rates(0.0, 0.0, 0.5, hover, rads=True), 2.0)
+    _reset_and_settle(bridge)
+    _takeoff(bridge, hover)
     r_clear = _stream_sample(
-        bridge, lambda: bridge.send_rates(0.0, 0.0, 0.5, hover, rads=False), 3.0)
-    _settle(bridge)
+        bridge, lambda: bridge.send_rates(0.0, 0.0, 0.5, hover, rads=False), 2.0)
     gz_set = r_set["gyro"][2] if r_set["gyro"] is not None else 0.0
     gz_clear = r_clear["gyro"][2] if r_clear["gyro"] is not None else 0.0
     print(f"  mask=144 (rad/s):  mean gyro={_fmt_vec(r_set['gyro'], 3)}")
@@ -433,30 +443,46 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     else:
         print("  legacy/rads ratio: n/a (no yaw response with bit set)")
 
-    # -- 6. hover dwell on rates ---------------------------------------------
-    print("\n-- [6/7] self-stabilisation dwell: hover thrust + zero rates for 10 s")
+    # -- 6. motors --------------------------------------------------------------
+    print("\n-- [6/7] motors (send_motors, corrected v4 arg order)")
+    _reset_and_settle(bridge)
+    collective = min(hover + 0.05, 1.0)
+    print(f"  collective at {collective:.2f} from rest for 2 s ...")
     r = _stream_sample(
-        bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover), 10.0, settle_frac=0.0)
-    print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
-          f"gyro_peak={r['gyro_peak']:.3f}")
-    _print_pose(bridge.latest())
-    _settle(bridge)
+        bridge, lambda c=collective: bridge.send_motors(c, c, c, c), 2.0)
+    s = bridge.latest()
+    z = s.position_ned[2] if s.position_ned is not None else float("nan")
+    print(f"  z={z:.2f}  mean accel={_fmt_vec(r['accel'])} "
+          f"motor_rpms={_fmt_vec(s.motor_rpms)}")
+    hi, lo = min(collective + 0.05, 1.0), max(collective - 0.05, 0.0)
+    print(f"  differential pair FL/FR={hi:.2f} BL/BR={lo:.2f} for 1 s")
+    print("  (first run observed pitch rate ≈ -3.2 rad/s with the front pair high —")
+    print("   record the sign; it tells us the true actuator ordering)")
+    r = _stream_sample(bridge, lambda: bridge.send_motors(hi, hi, lo, lo), 1.0)
+    print(f"  mean gyro={_fmt_vec(r['gyro'], 3)}  mean accel={_fmt_vec(r['accel'])}")
 
-    # -- 7. motors -----------------------------------------------------------
-    print("\n-- [7/7] motors (send_motors, corrected v4 arg order)")
-    print(f"  collective at hover value {hover:.2f} for 3 s ...")
-    r = _stream_sample(
-        bridge, lambda: bridge.send_motors(hover, hover, hover, hover), 3.0)
-    print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
-          f"motor_rpms={_fmt_vec(bridge.latest().motor_rpms)}")
-    hi, lo = min(hover + 0.05, 1.0), max(hover - 0.05, 0.0)
-    print(f"  differential pair FL/FR={hi:.2f} BL/BR={lo:.2f} for 2 s "
-          f"(expect a pitch-axis gyro response if FL/FR are the front motors) ...")
-    r = _stream_sample(
-        bridge, lambda: bridge.send_motors(hi, hi, lo, lo), 2.0)
-    print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)}")
+    # -- 7. velocity + position setpoints (velocity known broken) ---------------
+    print("\n-- [7/7] velocity / position setpoint probes (short, last — they run away)")
+    _reset_and_settle(bridge)
+    vn, ve = _forward_ned(bridge, 1.0)
+    print(f"  velocity 1 m/s nose-forward (vn={vn:.2f}, ve={ve:.2f}) for 2 s ...")
+    _stream(bridge, lambda: bridge.send_velocity_ned(vn, ve, 0.0), 2.0)
     _print_pose(bridge.latest())
-    _settle(bridge)
+    _reset_and_settle(bridge)
+    print("  position setpoint: 3 m nose-forward at 1.5 m altitude for 4 s ...")
+    s = bridge.latest()
+    if s.position_ned is not None and s.attitude_rpy is not None:
+        yaw = s.attitude_rpy[2]
+        tx = s.position_ned[0] + 3.0 * math.cos(yaw)
+        ty = s.position_ned[1] + 3.0 * math.sin(yaw)
+        _stream(bridge, lambda: bridge.send_position_ned(tx, ty, -1.5, yaw=yaw), 4.0)
+        print(f"  target=({tx:.2f}, {ty:.2f}, -1.50)")
+        _print_pose(bridge.latest())
+    else:
+        print("  skipped: no position/attitude telemetry to build a target from")
+
+    # Leave the sim in a clean state.
+    _reset_and_settle(bridge)
 
     print()
     collisions.report(bridge)
@@ -465,10 +491,12 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
 
 def advance_check(bridge: MAVLinkBridge, collisions: _CollisionLog) -> None:
     print("=== ADVANCE CHECK ===")
+    print("  WARNING: this mode drives with velocity setpoints, which Session 2 showed")
+    print("  the 3390 sim does NOT track (runaway acceleration). Do not run it against")
+    print("  the real sim until it is reworked around the setpoint type that works.")
     state = bridge.latest()
     n_gates = len(state.track_gates)
-    print(f"  track header reports {n_gates} gate(s); poses are nulled, so we steer blind")
-    print("  by driving gently forward and watching the scoring signal.")
+    print(f"  track header reports {n_gates} gate(s).")
     bridge.arm()
     time.sleep(1.0)
 
@@ -525,6 +553,8 @@ def reset_check(bridge: MAVLinkBridge) -> None:
     print(f"    race_finish_time_ns:     {b.race_finish_time_ns} -> {a.race_finish_time_ns}")
     print(f"    armed:                   {before.armed} -> {after.armed} "
           f"(if True -> False, re-arm is required after a reset)")
+    print("  track data after reset (3390 retransmits it on race start):")
+    _print_gates(after)
     print("  (whether the drone visibly re-spawned must be judged from the sim window)")
     print("=== RESET CHECK done ===")
 
