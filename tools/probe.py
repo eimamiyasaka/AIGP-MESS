@@ -203,9 +203,9 @@ def _print_rates(bridge: MAVLinkBridge) -> None:
         print("    (no messages received yet)")
     present = [s for s in _DISABLED_STREAMS if s in counts]
     if present:
-        print(f"  WARNING: streams expected DISABLED are arriving: {present}")
+        print(f"  pose telemetry arriving (absent on 3379, observed back on 3390): {present}")
     else:
-        print(f"  confirmed absent (as expected): {', '.join(_DISABLED_STREAMS)}")
+        print(f"  pose telemetry absent (as on 3379): {', '.join(_DISABLED_STREAMS)}")
 
 
 def _print_gates(state: VehicleState) -> None:
@@ -238,6 +238,22 @@ def _print_imu(state: VehicleState) -> None:
           f"motor_rpms={_fmt_vec(state.motor_rpms)}")
 
 
+def _print_pose(state: VehicleState) -> None:
+    """Print attitude/position/odometry if present. These were absent in the
+    3379 probing but were observed arriving on 3390 (2026-07-25) — capture the
+    actual values so we can e.g. cross-check the tilted rest accelerometer."""
+    if state.attitude_rpy is not None:
+        print(f"  attitude_rpy={_fmt_vec(state.attitude_rpy, 3)} rad  "
+              f"angular_velocity={_fmt_vec(state.angular_velocity, 3)}")
+    if state.position_ned is not None:
+        print(f"  position_ned={_fmt_vec(state.position_ned)}  "
+              f"velocity_ned={_fmt_vec(state.velocity_ned)}")
+    if state.odom_position is not None:
+        print(f"  odom_position={_fmt_vec(state.odom_position)}  "
+              f"odom_velocity={_fmt_vec(state.odom_velocity)}  "
+              f"odom_quat={_fmt_vec(state.odom_orientation, 3)}")
+
+
 def observe(bridge: MAVLinkBridge, cfg: Config, duration: float,
             collisions: _CollisionLog, save_dir: Path | None) -> None:
     print(f"=== OBSERVE ({duration:.0f}s) ===")
@@ -251,6 +267,7 @@ def observe(bridge: MAVLinkBridge, cfg: Config, duration: float,
             print(f"\n[t={time.monotonic():.1f}] armed={state.armed}")
             _print_rates(bridge)
             _print_imu(state)
+            _print_pose(state)
             _print_gates(state)
             _print_race(state)
             _print_camera(counter)
@@ -324,9 +341,11 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
 
     # -- 1. velocity setpoint ------------------------------------------------
     print("\n-- [1/7] velocity setpoint: 1 m/s north (send_velocity_ned) for 4 s")
+    _print_pose(bridge.latest())
     r = _stream_sample(bridge, lambda: bridge.send_velocity_ned(1.0, 0.0, 0.0), 4.0)
     print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
           f"gyro_peak={r['gyro_peak']:.3f}")
+    _print_pose(bridge.latest())
     _settle(bridge)
 
     # -- 2. zero-velocity dwell ----------------------------------------------
@@ -336,6 +355,7 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
                        10.0, settle_frac=0.0)
     print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
           f"gyro_peak={r['gyro_peak']:.3f}")
+    _print_pose(bridge.latest())
 
     # -- 3. hover-thrust sweep -----------------------------------------------
     print("\n-- [3/7] hover-thrust sweep: zero rates (rad/s mask), thrust 0.30 -> 0.70")
@@ -346,8 +366,9 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
         r = _stream_sample(bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 3.0)
         mag = _mag(r["accel"])
         err = abs(mag - _G)
+        pos = bridge.latest().position_ned
         print(f"  thrust={thrust:.2f}  mean accel={_fmt_vec(r['accel'])} |a|={mag:.2f}  "
-              f"mean gyro={_fmt_vec(r['gyro'], 3)}")
+              f"mean gyro={_fmt_vec(r['gyro'], 3)}  pos_ned={_fmt_vec(pos)}")
         if r["accel"] is not None and err < best_err:
             best_err = err
             best_thrust = thrust
@@ -374,6 +395,7 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
             lambda rr=rr, pr=pr, yr=yr: bridge.send_rates(rr, pr, yr, hover), 3.0)
         print(f"  {name:5s}: commanded 0.5 rad/s -> mean gyro={_fmt_vec(r['gyro'], 3)} "
               f"(readback ~0.5 on the matching axis means bit 16 is honoured)")
+        _print_pose(bridge.latest())
         _settle(bridge)
 
     # -- 5. rad/s extension bit A/B ------------------------------------------
@@ -400,6 +422,7 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
         bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover), 10.0, settle_frac=0.0)
     print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
           f"gyro_peak={r['gyro_peak']:.3f}")
+    _print_pose(bridge.latest())
     _settle(bridge)
 
     # -- 7. motors -----------------------------------------------------------
@@ -415,6 +438,7 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     r = _stream_sample(
         bridge, lambda: bridge.send_motors(hi, hi, lo, lo), 2.0)
     print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)}")
+    _print_pose(bridge.latest())
     _settle(bridge)
 
     print()
@@ -460,6 +484,7 @@ def reset_check(bridge: MAVLinkBridge) -> None:
     print(f"    armed={before.armed}")
     _print_race(before)
     _print_imu(before)
+    _print_pose(before)
 
     print("  sending MAVLINK_CMD_SIM_RESET (31000), watching for 10 s ...")
     bridge.reset_sim()
@@ -470,6 +495,7 @@ def reset_check(bridge: MAVLinkBridge) -> None:
         print(f"  [t={time.monotonic():.1f}] armed={s.armed}")
         _print_race(s)
         _print_imu(s)
+        _print_pose(s)
 
     after = bridge.latest()
     b, a = before.race_status, after.race_status
