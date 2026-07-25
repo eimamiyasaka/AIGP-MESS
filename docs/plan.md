@@ -1,5 +1,18 @@
 # VQ1 Completion Plan — Clear Every Gate in `AIGP_VQ1_3390`
 
+> **REVISION PENDING (2026-07-25, after live Session 1 on 3390).** This plan's core
+> premise — "no attitude, no position, no odometry; vision + inertial only" — is
+> **falsified by live measurement**: `ATTITUDE` (~115 Hz), `LOCAL_POSITION_NED`
+> (~94 Hz) and `ODOMETRY` (~73 Hz) are transmitted again on 3390, with live, plausible
+> values (see `sim_findings.md` §1). The reference-client diff missed this because the
+> client never subscribed to those streams. Consequences, to be folded in properly
+> after the Session 2 control-authority check: Phase 2 collapses to (near-)
+> `PassthroughEstimator`; Phase 3 can close loops on real position/velocity; Phase 1
+> perception is still required (gate poses are still nulled — vision must *find* the
+> gates) but visual servoing gains pose ground truth. Camera is confirmed 30 Hz unique
+> (each frame sent twice). Until the rewrite lands, read every "we have no
+> attitude/position telemetry" claim below with this note in mind.
+
 **Goal:** Complete Virtual Qualifier 1. In a single uninterrupted, human-free run
 against the `AIGP_VQ1_3390` simulator, fly the drone through **every gate of the race in
 order** until `race_status.is_finished` is true. **Time is explicitly not a priority** —

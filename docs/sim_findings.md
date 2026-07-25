@@ -60,19 +60,32 @@ race_status: active_gate=0 last_gate_race_time=-1 is_active=True is_finished=Fal
 - **`ATTITUDE` / `LOCAL_POSITION_NED` / `ODOMETRY` are PRESENT on 3390.** The 3379
   finding of absence no longer holds. The v2→v4 reference-client diff could not have
   revealed this: the client never subscribed to these messages, so an unchanged receive
-  path says nothing about what the sim transmits. If confirmed in-VQ-mode (see caveat
-  below), this collapses Phase 2 to near-passthrough and lets Phase 3 close on real
-  position/velocity feedback.
-  - **Caveat:** values were not printed by this probe version (rates only). A short
-    re-run with the updated probe must capture actual attitude/position/odometry values
-    and confirm they are live (changing, plausible) rather than nulled placeholders.
+  path says nothing about what the sim transmits. This collapses Phase 2 to
+  near-passthrough and lets Phase 3 close on real position/velocity feedback.
+  - **Values confirmed LIVE** (15 s re-run, 2026-07-25, probe started before entering
+    the VQ as instructed): at rest on the pad,
+    `attitude_rpy=(0.000, ±0.311, -3.140)`, `position_ned=(-0.00, 0.00, 0.02)`,
+    `velocity_ned=(0.00, 0.00, -0.00)`, odometry agreeing with
+    `odom_quat=(0.001, -0.155, 0.000, -0.988)`. Plausible physical values, not
+    nulled placeholders.
+  - **Anomaly to watch:** the `ATTITUDE` euler pitch **alternates sign**
+    (+0.311 / −0.311 rad between samples) while roll and yaw stay fixed — likely an
+    euler-extraction artifact near yaw = ±π. Prefer the `ODOMETRY` quaternion as the
+    attitude source; re-check once the drone actually rotates.
 - Track header: still `0 gate(s)` for the full 60 s — no usable gate count or poses.
-- Race status: `is_active=True` from the start and `armed=True` without us sending an
-  arm command — the VQ session appears to arm the drone itself.
-- Resting `imu_accel=(-3.00, -0.00, -9.34)`: |a| = 9.81 exactly, tilted 17.8° from
-  vertical in the x–z plane — suspiciously near the 20° camera tilt. Hypothesis: the
-  IMU may be reported in the tilted camera frame, or the drone rests nose-down on the
-  pad. Now decidable by comparing against the live `ATTITUDE` pitch on the next run.
+- **Start pose:** yaw ≈ −π — the nose points along −x ("south" in NED), so a
+  "north" (+x) velocity command flies the drone backwards, away from the course.
+  Motion commands must be taken along the current yaw (probe now does this).
+- Race status: `is_active` flips True and the drone **auto-arms** (armed False→True,
+  `race_start_boot_time_ms` set) when the VQ session starts — we never send an arm
+  command. The race clock runs while the drone sits on the pad.
+- Resting `imu_accel=(-3.00, -0.00, -9.34)`: **explained.** |a| = 9.81 exactly, tilted
+  17.8° — and `ATTITUDE` pitch reads 0.311 rad = 17.8° nose-up, with
+  g·sin(17.8°)=3.00 and g·cos(17.8°)=9.34 matching the accel components exactly. The
+  IMU is plain body-frame (FRD); the drone rests nose-up 17.8° on the start pad. No
+  camera-frame confusion. (With the camera's additional 20° tilt, the lens looks
+  ~38° above horizontal at rest — consistent with the gates appearing centred in the
+  corpus frames.)
 
 ## 2. Camera — measured on 3390 (2026-07-25, 60 s run)
 
@@ -142,9 +155,9 @@ Observed over `uv run python tools/probe.py --duration 60` on `AIGP_VQ1_3390`
 | HEARTBEAT | ~10 | armed state (armed=True without us arming) |
 | TIMESYNC | ~9 | timesync exchange |
 | HIGHRES_IMU | ~87–101 | raw IMU; rest vector tilted 17.8° (see §1) |
-| ATTITUDE | ~115 | **back on 3390** (absent on 3379); values TODO |
-| LOCAL_POSITION_NED | ~94 | **back on 3390** (absent on 3379); values TODO |
-| ODOMETRY | ~73 | **back on 3390** (absent on 3379); values TODO |
+| ATTITUDE | ~115 | **back on 3390**; live values; euler pitch sign flickers near yaw=±π |
+| LOCAL_POSITION_NED | ~94 | **back on 3390**; live values (pad at origin, z=0.02) |
+| ODOMETRY | ~73 | **back on 3390**; live values; quat is the preferred attitude source |
 | ENCAPSULATED_DATA | ~4 | race status present; gate count still 0 |
 | ACTUATOR_OUTPUT_STATUS | ~94 | motor outputs (0.05 idle at rest) |
 | COLLISION | 0 observed | event-driven; none during passive observe |
