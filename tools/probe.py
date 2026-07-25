@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import sys
 import threading
 import time
@@ -313,6 +314,20 @@ def _settle(bridge: MAVLinkBridge, seconds: float = 3.0) -> None:
     _stream(bridge, lambda: bridge.send_velocity_ned(0.0, 0.0, 0.0), seconds)
 
 
+def _forward_ned(bridge: MAVLinkBridge, speed: float = 1.0) -> tuple[float, float]:
+    """Horizontal NED velocity along the drone's current nose direction.
+
+    On the 3390 start pad the drone faces yaw ≈ -pi (south), so a hardcoded
+    "north" command would fly it backwards, away from the course. Falls back
+    to north if attitude telemetry is unavailable.
+    """
+    att = bridge.latest().attitude_rpy
+    if att is None:
+        return (speed, 0.0)
+    yaw = att[2]
+    return (speed * math.cos(yaw), speed * math.sin(yaw))
+
+
 def _wait_race_active(bridge: MAVLinkBridge, timeout: float = 15.0) -> None:
     print("  waiting for race_status.is_active before motion commands ...")
     deadline = time.monotonic() + timeout
@@ -340,9 +355,11 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     _wait_race_active(bridge)
 
     # -- 1. velocity setpoint ------------------------------------------------
-    print("\n-- [1/7] velocity setpoint: 1 m/s north (send_velocity_ned) for 4 s")
+    vn, ve = _forward_ned(bridge, 1.0)
+    print(f"\n-- [1/7] velocity setpoint: 1 m/s along current nose direction "
+          f"(vn={vn:.2f}, ve={ve:.2f}) for 4 s")
     _print_pose(bridge.latest())
-    r = _stream_sample(bridge, lambda: bridge.send_velocity_ned(1.0, 0.0, 0.0), 4.0)
+    r = _stream_sample(bridge, lambda: bridge.send_velocity_ned(vn, ve, 0.0), 4.0)
     print(f"  mean accel={_fmt_vec(r['accel'])} mean gyro={_fmt_vec(r['gyro'], 3)} "
           f"gyro_peak={r['gyro_peak']:.3f}")
     _print_pose(bridge.latest())
@@ -461,7 +478,9 @@ def advance_check(bridge: MAVLinkBridge, collisions: _CollisionLog) -> None:
 
     deadline = time.monotonic() + 25.0
     while time.monotonic() < deadline:
-        bridge.send_velocity_ned(1.0, 0.0, 0.0)
+        # Recompute each iteration so we keep following the nose as yaw changes.
+        vn, ve = _forward_ned(bridge, 1.0)
+        bridge.send_velocity_ned(vn, ve, 0.0)
         rs = bridge.latest().race_status
         if rs.active_gate_index != last_idx or rs.last_gate_race_time != last_time:
             print(f"  [t={time.monotonic():.1f}] active_gate_index {last_idx}->"
