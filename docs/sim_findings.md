@@ -6,16 +6,16 @@ telemetry the old plan assumed (attitude, position, odometry, gate poses) — th
 confirms what actually survives. **Fill in the `> TODO` blocks from a real run; do not
 leave guesses.**
 
-> **Revision note (2026-07-23, `AIGP_3379` → `AIGP_VQ1_3390`).**
-> Sections **1 and 2 (received telemetry, camera) carry over unchanged** — the reference
-> client's receive path is byte-identical between `PyAIPilotExample-v2` and `-v4`, so
-> every measurement below still stands.
-> Section **3 (control authority) must be re-measured on 3390.** Two send-path bugs were
-> found and fixed after these numbers were taken: `send_motors` had its arguments in the
-> wrong order (motor commands were addressed to a nonexistent system, so "motors do
-> nothing" was never actually tested), and `send_rates` now sets the new 3390 `type_mask`
-> bit 16 for true rad/s body rates. Any §3 result predating that fix is void.
-> The content pak also changed, so the Phase 1 frame corpus must be recaptured.
+> **Revision note (2026-07-25, Session 1 re-measured live on `AIGP_VQ1_3390`).**
+> The 2026-07-23 assumption that §1–2 carry over from 3379 was **wrong in the most
+> important way possible**: a live 60 s observe run on 3390 shows `ATTITUDE`,
+> `LOCAL_POSITION_NED`, and `ODOMETRY` **are being sent again** (the reference client
+> never parsed them, so its byte-identical receive path proved nothing about what the
+> sim transmits). §1–2 below are now the 3390 measurements. The camera "≈500 fps"
+> mystery is also resolved: the true stream is ~30 Hz unique with every frame sent
+> twice (~60 Hz total decodes on 3390).
+> Section **3 (control authority) still must be measured on 3390** — the send-path
+> fixes (motor arg order, rad/s bit 16) stand, and no valid §3 data exists yet.
 
 How this was captured:
 ```
@@ -23,67 +23,84 @@ uv run python tools/probe.py --duration 30      # surviving rates, num_gates, ra
 uv run python tools/probe.py --control-check    # which setpoint type moves the drone? does it self-stabilise?
 uv run python tools/probe.py --advance-check     # how does active_gate_index advance?
 ```
-Sim URL used: `udpin:127.0.0.1:14550`  ·  Date: `2026-07-03`
+Sim URL used: `udpin:127.0.0.1:14550`  ·  Dates: `2026-07-03` (3379), `2026-07-25` (3390)
 
 ---
 
-## 1. Surviving telemetry — what the sim still sends
-
-Observed over a 30 s passive run:
+## 1. Surviving telemetry — what the sim sends (3390, 60 s passive run, 2026-07-25)
 
 ```
 ACTUATOR_OUTPUT_STATUS   ~94 Hz
+ATTITUDE                 ~115 Hz   ** back — was absent on 3379 **
 ENCAPSULATED_DATA        ~4 Hz
 HEARTBEAT                ~10 Hz
-HIGHRES_IMU              ~116 Hz
+HIGHRES_IMU              ~87-101 Hz (was ~116 on 3379)
+LOCAL_POSITION_NED       ~94 Hz    ** back — was absent on 3379 **
+ODOMETRY                 ~73 Hz    ** back — was absent on 3379 **
 TIMESYNC                 ~9 Hz
 ```
 
-Representative final sample:
+Representative sample (steady throughout the run):
 
 ```
-uptime: 29.0s
-message rates (Hz) / counts:
-  ACTUATOR_OUTPUT_STATUS              94.3 Hz   n=2738
-  ENCAPSULATED_DATA                    4.0 Hz   n=115
-  HEARTBEAT                            9.9 Hz   n=289
-  HIGHRES_IMU                        115.9 Hz   n=3365
-  TIMESYNC                             9.1 Hz   n=265
-confirmed absent (as expected): ATTITUDE, LOCAL_POSITION_NED, ODOMETRY
+uptime: 59.1s
+  ACTUATOR_OUTPUT_STATUS              93.8 Hz   n=5560
+  ATTITUDE                           115.1 Hz   n=6810
+  ENCAPSULATED_DATA                    4.0 Hz   n=236
+  HEARTBEAT                            9.9 Hz   n=587
+  HIGHRES_IMU                         87.5 Hz   n=5727
+  LOCAL_POSITION_NED                  94.3 Hz   n=5558
+  ODOMETRY                            73.1 Hz   n=4319
+  TIMESYNC                             9.1 Hz   n=540
 imu_accel=(-3.00, -0.00, -9.34)  imu_gyro=(0.000, 0.000, -0.000)  motor_rpms=(0.05, 0.05, 0.05, 0.05)
 track header: 0 gate(s)
-race_status: active_gate=0 last_gate_race_time=-1 is_active=True is_finished=False (start_ms=93555 finish_ns=-1)
-collisions seen: 0
-camera: frames=13436 fps=497.5 resolution=(360, 640, 3)
+race_status: active_gate=0 last_gate_race_time=-1 is_active=True is_finished=False (start_ms=36339 finish_ns=-1)
 ```
 
-- Confirm **disabled / absent** (old plan assumed these; v2 client says they're gone):
-  - `ATTITUDE` absent? Yes — absent throughout the 30 s observe run.
-  - `LOCAL_POSITION_NED` absent? Yes — absent throughout the 30 s observe run.
-  - `ODOMETRY` absent? Yes — absent throughout the 30 s observe run.
-- Confirm **present**: `HIGHRES_IMU` ~116 Hz; `HEARTBEAT` ~10 Hz;
-  `ENCAPSULATED_DATA` (race status) ~4 Hz; `ACTUATOR_OUTPUT_STATUS` ~94 Hz.
-- Track header: does `num_gates` still arrive (count known) even though per-gate poses are
-  nulled? The bridge reported `track header: 0 gate(s)` throughout this run. That means no
-  usable gate count was observed in this session, so per-gate pose nulling could not be
-  evaluated from this output.
+- **`ATTITUDE` / `LOCAL_POSITION_NED` / `ODOMETRY` are PRESENT on 3390.** The 3379
+  finding of absence no longer holds. The v2→v4 reference-client diff could not have
+  revealed this: the client never subscribed to these messages, so an unchanged receive
+  path says nothing about what the sim transmits. If confirmed in-VQ-mode (see caveat
+  below), this collapses Phase 2 to near-passthrough and lets Phase 3 close on real
+  position/velocity feedback.
+  - **Caveat:** values were not printed by this probe version (rates only). A short
+    re-run with the updated probe must capture actual attitude/position/odometry values
+    and confirm they are live (changing, plausible) rather than nulled placeholders.
+- Track header: still `0 gate(s)` for the full 60 s — no usable gate count or poses.
+- Race status: `is_active=True` from the start and `armed=True` without us sending an
+  arm command — the VQ session appears to arm the drone itself.
+- Resting `imu_accel=(-3.00, -0.00, -9.34)`: |a| = 9.81 exactly, tilted 17.8° from
+  vertical in the x–z plane — suspiciously near the 20° camera tilt. Hypothesis: the
+  IMU may be reported in the tilted camera frame, or the drone rests nose-down on the
+  pad. Now decidable by comparing against the live `ATTITUDE` pitch on the next run.
 
-## 2. Camera — the primary nav sensor now
-
-Camera frames decoded successfully over UDP 5600 during the observe run:
+## 2. Camera — measured on 3390 (2026-07-25, 60 s run)
 
 ```
-camera total: 15381 frames, 512.6 fps, resolution=(360, 640, 3)
+camera: total=3566 (59.4 fps)  unique=1785 (29.7 fps)  duplicates=1781
+        resolution=(360, 640, 3)  frame_id min=485 max=2286  id_gaps=17
 ```
 
-- FPV frames decoding over UDP 5600? Yes.
-- Frame rate ~480-510 decoded frames/s as measured by `tools/probe.py`; resolution
-  `640x360`, BGR shape `(360, 640, 3)`. This frame rate is much higher than expected for
-  a normal FPV stream, so verify whether the probe is counting every decoded frame exactly
-  once before using this as a control-design assumption.
-- What does a gate look like in-frame (colour, lit frame, shape)? `> TODO — the Phase 1 target`
-- Save a corpus of frames (approach / centred / edge / empty) as Phase 1 fixtures: `> TODO path`
-- Camera intrinsics / FoV if discoverable (else estimate from frames): `> TODO`
+- FPV frames decoding over UDP 5600? Yes, 640x360 BGR as spec.
+- **Cadence resolved: the true stream is ~30 Hz unique frames, with every frame
+  transmitted twice** (duplicates ≈ unique for the whole run). Perception must
+  de-duplicate by `frame_id`; design to the spec 30 Hz. The old 3379 "≈500 fps" number
+  does not reproduce on 3390 (~60 Hz total decodes here) and is moot either way now
+  that unique-frame counting is in place.
+- Frame loss is minor: 17 id gaps out of ~1800 unique frames (~1%).
+- **What a gate looks like** (from the saved corpus, start-pad view): a brightly glowing
+  **red/pink square frame** on a dark desaturated grey/black city-canyon background —
+  extremely high colour contrast. The **active course line is drawn in-world as a glowing
+  blue/cyan ribbon** threading through the gates, and upcoming gates are visible in a
+  receding line ahead (nearest gate large and centred from the pad, several more small
+  behind it). The nearest gate encloses a blue/teal inner marker. Classical CV
+  (red-saturation threshold → quad/contour extraction) looks very feasible; the blue
+  ribbon is an additional, possibly even easier, guidance cue.
+- Corpus saved: `runs/corpus_3390/` — 116 de-duplicated frames at ~2/s over 60 s,
+  filenames `frame_<frame_id>_<sim_time_ns>.jpg`. All are static start-pad views
+  (passive session); approach/edge/pass views still need capturing once we can fly.
+- Camera intrinsics: per spec (`fx=fy=320`, `cx=320`, `cy=180`, no distortion);
+  nothing observed contradicts it.
 
 ## 3. Control authority — what moves the drone, and does it self-stabilise
 
@@ -117,20 +134,21 @@ camera total: 15381 frames, 512.6 fps, resolution=(360, 640, 3)
 
 ## Message rate table
 
-Observed over `uv run python tools/probe.py --duration 30`.
+Observed over `uv run python tools/probe.py --duration 60` on `AIGP_VQ1_3390`
+(2026-07-25).
 
 | message | rate (Hz) | notes |
 |---|---|---|
-| HEARTBEAT | ~10 | armed state |
+| HEARTBEAT | ~10 | armed state (armed=True without us arming) |
 | TIMESYNC | ~9 | timesync exchange |
-| HIGHRES_IMU | ~116 | only proprioception → Phase 2 estimator |
-| ENCAPSULATED_DATA | ~4 | race status present; no nonzero gate count observed |
-| ACTUATOR_OUTPUT_STATUS | ~94 | motor outputs |
+| HIGHRES_IMU | ~87–101 | raw IMU; rest vector tilted 17.8° (see §1) |
+| ATTITUDE | ~115 | **back on 3390** (absent on 3379); values TODO |
+| LOCAL_POSITION_NED | ~94 | **back on 3390** (absent on 3379); values TODO |
+| ODOMETRY | ~73 | **back on 3390** (absent on 3379); values TODO |
+| ENCAPSULATED_DATA | ~4 | race status present; gate count still 0 |
+| ACTUATOR_OUTPUT_STATUS | ~94 | motor outputs (0.05 idle at rest) |
 | COLLISION | 0 observed | event-driven; none during passive observe |
-| FPV camera (UDP 5600) | ~480-510 measured | primary nav sensor → Phase 1; verify high measured fps |
-| ~~ATTITUDE~~ | absent | disabled in `AIGP_3379` |
-| ~~LOCAL_POSITION_NED~~ | absent | disabled in `AIGP_3379` |
-| ~~ODOMETRY~~ | absent | disabled in `AIGP_3379` |
+| FPV camera (UDP 5600) | ~30 unique (~60 total) | each frame sent twice; de-dup by frame_id |
 
 ---
 
