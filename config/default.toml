@@ -58,8 +58,20 @@ level = "INFO"
 runs_dir = "runs"
 
 [mission]
-# Hard cap on a single pipeline run, in seconds. Spec allows up to 480 s.
+# Hard cap on a generic no-op pipeline run, in seconds (the smoke tests depend
+# on this staying small). The VQ1 run is capped by vq_time_cap_s instead.
 max_seconds = 10.0
+# VQ1Mission lifecycle (all optional — code defaults match these).
+vq_time_cap_s = 470.0    # spec cap is 480 s FROM RACE START; keep margin
+start_margin_ms = 200    # extra hold after race_start_boot_time_ms (false start = DSQ)
+bringup_timeout_s = 60.0 # telemetry + race status + track data deadline
+takeoff_height_m = 2.0   # climb this far above the pad before racing
+takeoff_settle_s = 0.5   # hover-settle dwell before handing to the planner
+takeoff_timeout_s = 15.0 # proceed to the race anyway after this long
+finish_hold_s = 2.0      # hover after is_finished before stopping
+link_loss_s = 2.0        # sustained estimator staleness -> stop "link_loss"
+tumble_gyro_rad_s = 6.0  # persistent |gyro| above this -> recover to hover
+tumble_window_s = 0.3    # how long "persistent" is
 
 [perception]
 

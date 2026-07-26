@@ -31,6 +31,18 @@ def run_pipeline(
 
     Each subsystem defaults to its no-op implementation. Pass an instance to
     replace any of them.
+
+    A mission may additionally provide any of these OPTIONAL hooks (all
+    duck-typed — absent on the no-op default, used by the Phase 5
+    ``VQ1Mission``):
+
+    - ``suppress_arm``: truthy → never send an arm command (the VQ auto-arms).
+    - ``on_collision(id, threat_level, impulse)``: wired into the bridge.
+    - ``override_setpoint(estimate, planner_setpoint)``: returns the setpoint
+      the controller actually flies, or None to command NOTHING this loop
+      (start discipline: any motion before race start is a DSQ).
+    - ``stop_reason``: replaces the generic "mission_complete" in summary.json.
+    - ``summary_fields()``: dict merged into summary.json.
     """
     config_path = Path(config_path)
     cfg = load_config(config_path)
@@ -58,6 +70,8 @@ def run_pipeline(
     telem_path = run_dir / "telemetry.jsonl"
     cmd_path = run_dir / "commands.jsonl"
 
+    override_setpoint = getattr(mission, "override_setpoint", None)
+
     with JsonlWriter(telem_path) as telem_writer, JsonlWriter(cmd_path) as cmd_writer:
         with MAVLinkBridge(
             cfg.link.udp_url,
@@ -66,6 +80,7 @@ def run_pipeline(
             heartbeat_hz=cfg.link.heartbeat_hz,
             telemetry_writer=telem_writer,
             commands_writer=cmd_writer,
+            on_collision=getattr(mission, "on_collision", None),
         ) as bridge:
 
             def on_frame(frame_id: int, image, sim_time_ns: int) -> None:
@@ -79,7 +94,8 @@ def run_pipeline(
             ):
                 log.info("pipeline running at %.1f Hz for up to %.1f s",
                          cfg.link.command_rate_hz, cfg.mission.max_seconds)
-                bridge.arm()
+                if not getattr(mission, "suppress_arm", False):
+                    bridge.arm()
                 next_t = time.monotonic()
 
                 try:
@@ -88,11 +104,15 @@ def run_pipeline(
                         estimate = estimator.update(snap, [])
 
                         if not mission.tick(estimate, snap):
-                            stop_reason = "mission_complete"
+                            stop_reason = (getattr(mission, "stop_reason", None)
+                                           or "mission_complete")
                             break
 
                         setpoint = planner.next_setpoint(estimate, snap)
-                        controller.step(estimate, setpoint, bridge)
+                        if override_setpoint is not None:
+                            setpoint = override_setpoint(estimate, setpoint)
+                        if setpoint is not None:
+                            controller.step(estimate, setpoint, bridge)
                         loops += 1
 
                         next_t += period
@@ -109,6 +129,9 @@ def run_pipeline(
             metrics = bridge.metrics()
 
     summary = {"loops": loops, "stop_reason": stop_reason, "metrics": metrics}
+    summary_fields = getattr(mission, "summary_fields", None)
+    if summary_fields is not None:
+        summary.update(summary_fields())
     summary_path = run_dir / "summary.json"
     summary_path.write_text(json.dumps(summary, indent=2, default=str))
     log.info("wrote %s", summary_path)

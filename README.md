@@ -20,7 +20,7 @@ camera is demoted to an optional cross-check for VQ1.
 | 2 | `PoseTelemetryEstimator` — live pose/velocity/attitude | ✅ done |
 | 3 | `CascadeRateController` — pos/vel → tilt+thrust → rates | 🟡 offline gate met; real-sim `flight_check.py` session pending |
 | 4 | `WaypointPlanner` — gate sequencing + retry-on-miss | ✅ done |
-| 5 | `RaceMission` + `tools/run_vq1.py` — **the VQ1 deliverable** | ⬜ next |
+| 5 | `VQ1Mission` + `tools/run_vq1.py` — **the VQ1 deliverable** | 🟡 offline gate met; real-sim run pending |
 | 6 | Repeatability (≥ 5 consecutive clean runs) | ⬜ |
 
 Key documents: `docs/plan.md` (the plan and phase gates), `docs/sim_findings.md`
@@ -47,6 +47,12 @@ uv run python tools/fake_sim.py
 # Fly the Phase 3 check manoeuvre against it (terminal 2):
 # wait for start, take off, translate 10 m, hold 10 s, print stats, reset
 uv run python tools/flight_check.py
+
+# THE VQ1 RUN (terminal 2) — one command, zero input after launch:
+# bring-up → hold until race start (false-start safe) → take off → fly all 6
+# gates with retry-on-miss → stop on finish; prints the summary, exit 0 on
+# stop_reason == "race_finished"
+uv run python tools/run_vq1.py
 ```
 
 Every run writes `runs/<UTC-timestamp>/` with structured logs, full inbound telemetry
@@ -61,12 +67,14 @@ src/aigp/           the stack: pipeline + subsystem protocols with swappable imp
   estimation/       PoseTelemetryEstimator (live pose sources + staleness flags)
   control/          CascadeRateController (position/velocity → tilt+thrust → rates)
   planning/         WaypointPlanner (gate-map route, index-authoritative, retries)
-  mission/          RaceMission (run lifecycle; Phase 5 upgrades this)
+  mission/          VQ1Mission (run lifecycle phase machine) + no-op RaceMission
+  vq1.py            one-command VQ1 wiring (estimator+controller+planner+mission)
   perception/       protocol + no-op (camera optional for VQ1)
 tools/
   fake_sim.py       offline stand-in for the real sim (measured-3390 mirror)
   probe.py          sim ground-truth probe (feeds docs/sim_findings.md)
   flight_check.py   first real-sim closed-loop flight check (Phase 3 gate)
+  run_vq1.py        THE VQ1 entry point (CLI over aigp.vq1.run_vq1)
 tests/              unit + closed-loop tests (fake_sim spawned as a subprocess)
 config/default.toml all runtime knobs (link, control gains, route geometry, ...)
 docs/               plan v3, sim findings, official technical spec

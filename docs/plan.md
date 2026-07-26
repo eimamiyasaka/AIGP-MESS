@@ -12,11 +12,13 @@ superseded by live measurement of 3390** (Sessions 1–2b, 2026-07-25, recorded 
 `sim_findings.md`): the pose telemetry is back, the gate map is real, and the control
 interface is precisely characterised. This plan is built only on measured facts.
 
-> **Progress (2026-07-26):** Phases 1, 2 and 4 are **done** (dated status blocks
-> below). Phase 3's **offline gate is met**; its real-sim half (the user-run
-> `tools/flight_check.py` session — hover-thrust bracket + §4 observation) is
-> still pending and also closes Phase 0. **Next: Phase 5** — the `RaceMission`
-> upgrade + `tools/run_vq1.py`, the VQ1 deliverable.
+> **Progress (2026-07-26):** Phases 1, 2 and 4 are **done**; Phases 3 and 5 have
+> their **offline gates met** (dated status blocks below). **Next: the user-run
+> real-sim sessions** — first `tools/flight_check.py` (closes Phase 0/3: hover
+> thrust bracket + §4 advance condition; update `[control].hover_thrust` if it
+> differs from 0.25), then the VQ1 attempt itself: `uv run python
+> tools/run_vq1.py` — one command, under 8 minutes, zero input (Phase 5's real
+> gate). Phase 6 (repeatability) follows.
 
 ---
 
@@ -291,6 +293,38 @@ deliberately injected miss. Green.
 
 ## Phase 5 — `RaceMission` upgrade (the VQ1 deliverable)
 
+> **Status (2026-07-26): OFFLINE GATE MET.** `VQ1Mission` (`aigp.mission` — the
+> RaceMission upgrade; the trivial `RaceMission` stays as the no-op default) is
+> a phase machine: bringup (telemetry + race status + track data + planner
+> route validation) → hold (**zero commands of any kind** until
+> `sim_boot_time_ms >= race_start_boot_time_ms + start_margin_ms`, evaluated
+> on received status only — never extrapolated, so a release can only be
+> late) → takeoff (2 m over the pad, settle, hand to the planner) → race
+> (per-gate pass records with sim/race timestamps + `last_gate_race_time`
+> back-fill) → recover (persistent-high-gyro tumble → hover until calm, then
+> the planner re-approaches) → finish (`is_finished` → hover 2 s → stop).
+> Terminal ladder, each a distinct `stop_reason`: `race_finished`, `time_cap`
+> (`vq_time_cap_s` = 470 s **from race start on the sim clock** — its own
+> config field; `max_seconds` still caps only the no-op pipeline),
+> `link_loss` (estimate stale > 2 s), `dsq_suspected` (planner abort: bad map
+> or retries exhausted on a frozen index), `bringup_timeout`. Threat-1
+> collisions counted and ignored; threat-2+ logged into the summary.
+> Integration is via new OPTIONAL duck-typed pipeline mission hooks
+> (`suppress_arm`, `override_setpoint` — None ⇒ send nothing, `on_collision`,
+> `stop_reason`, `summary_fields`), so the no-op path and the smoke test are
+> untouched. `summary.json` gains `gates_total` / `gates_passed` /
+> `gate_passes` (timestamps) / `finished` / `mission{...}`. Entry point:
+> `aigp.vq1.run_vq1()` wired as `tools/run_vq1.py` — one command, zero input,
+> prints the summary, exit code 0 only on `race_finished`. Offline gate green
+> on fake_sim v2: full course end-to-end through `run_vq1`
+> (`race_finished`, 6/6 gates, monotonic pass timestamps, commands.jsonl
+> proves rates-only and nothing sent before race start), tiny time cap →
+> `time_cap`, sim killed mid-flight → `link_loss`, forced false start
+> (negative margin, test-only) → fake_sim freezes the index → retries exhaust
+> → `dsq_suspected`. 14 unit + 4 e2e tests; 87 total + ruff green.
+> **Remaining: the real-sim run below (user-run; do `flight_check.py` first
+> to bracket hover thrust — update `[control].hover_thrust` if ≠ 0.25).**
+
 - **Bring-up:** wait for telemetry + race status + track data; validate the gate map.
 - **Start discipline:** hold zero motion until
   `sim_boot_time_ms >= race_start_boot_time_ms` **plus a safety margin** (~200 ms) —
@@ -357,7 +391,7 @@ measures everything this plan depends on in one session.
 | 2 | ✅ `PoseTelemetryEstimator` (2026-07-26) | Correct pose from live sources; quat edge cases tested |
 | 3 | 🟡 `CascadeRateController` (2026-07-26, offline gate met) | Real sim: takeoff → translate → stop → 10 s hold (`tools/flight_check.py`, user-run) |
 | 4 | ✅ `WaypointPlanner` + retry (2026-07-26) | All 6 gates + injected miss recovered on `fake_sim` v2 |
-| 5 | `RaceMission` + entry point | **Real sim: full course, `is_finished`, no input** |
+| 5 | 🟡 `VQ1Mission` + `tools/run_vq1.py` (2026-07-26, offline gate met) | **Real sim: full course, `is_finished`, no input** (user-run) |
 | 6 | Tuning & repeatability | **≥ 5 consecutive clean completions** |
 
 Each phase ends green only when its tests pass, `uv run python -m pytest` is fully

@@ -72,7 +72,24 @@ class LoggingConfig:
 
 @dataclass(frozen=True)
 class MissionConfig:
+    """Mission knobs. ``max_seconds`` caps the generic no-op pipeline (the smoke
+    tests depend on it staying small); the vq_* / lifecycle fields drive the
+    Phase 5 :class:`aigp.mission.VQ1Mission` and all default so older config
+    files load. The VQ run cap deliberately has its OWN field — the spec's
+    8-minute budget counts from race start, not from process launch."""
+
     max_seconds: float
+    # VQ1 run lifecycle (Phase 5).
+    vq_time_cap_s: float = 470.0      # spec cap is 480 s from race start; keep margin
+    start_margin_ms: int = 200        # extra hold after race_start_boot_time_ms (DSQ!)
+    bringup_timeout_s: float = 60.0   # telemetry + race status + track data deadline
+    takeoff_height_m: float = 2.0     # climb this far above the pad before racing
+    takeoff_settle_s: float = 0.5     # hover-settle dwell before handing to the planner
+    takeoff_timeout_s: float = 15.0   # proceed to the race anyway after this long
+    finish_hold_s: float = 2.0        # hover after is_finished before stopping
+    link_loss_s: float = 2.0          # sustained estimator staleness -> "link_loss"
+    tumble_gyro_rad_s: float = 6.0    # persistent |gyro| above this -> recover to hover
+    tumble_window_s: float = 0.3      # how long "persistent" is
 
 
 @dataclass(frozen=True)
