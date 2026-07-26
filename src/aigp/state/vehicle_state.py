@@ -46,7 +46,8 @@ class VehicleState:
     # Position / velocity NED (LOCAL_POSITION_NED msg)
     position_ned: Vec3 | None = None          # N, E, D [m]
     velocity_ned: Vec3 | None = None          # N, E, D [m/s]
-    position_time_ms: int = 0
+    position_time_ms: int = 0                 # sim time_boot_ms (re-zeroes on reset)
+    position_time_us: int = 0                 # wall-clock receive time [us]
 
     # Fused odometry (ODOMETRY msg)
     odom_position: Vec3 | None = None
@@ -104,6 +105,7 @@ class _VehicleStateStore:
                 position_ned=(n, e, d),
                 velocity_ned=(vn, ve, vd),
                 position_time_ms=time_ms,
+                position_time_us=ts_us,
             )
 
     def update_odometry(self, ts_us: int,
@@ -111,7 +113,7 @@ class _VehicleStateStore:
                         vx: float, vy: float, vz: float,
                         q: Quat | None) -> None:
         with self._lock:
-            rpy = _quat_to_rpy(q) if q is not None else self._state.attitude_rpy
+            rpy = quat_to_rpy(q) if q is not None else self._state.attitude_rpy
             self._state = replace(
                 self._state,
                 timestamp_us=ts_us,
@@ -151,7 +153,12 @@ class _VehicleStateStore:
             self._state = replace(self._state, track_gates=gates)
 
 
-def _quat_to_rpy(q: Quat) -> Vec3:
+def quat_to_rpy(q: Quat) -> Vec3:
+    """Standard aerospace (ZYX) euler extraction from a (w, x, y, z) quaternion.
+
+    This is the attitude path for the whole stack: the ODOMETRY quaternion is the
+    preferred source because the sim's ATTITUDE euler stream flickers its pitch
+    sign near yaw = ±π (docs/sim_findings.md §1)."""
     w, x, y, z = q
     sinr = 2.0 * (w * x + y * z)
     cosr = 1.0 - 2.0 * (x * x + y * y)

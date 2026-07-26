@@ -115,8 +115,22 @@ sessions and recorded.
 
 ## Phase 1 — `fake_sim` fidelity v2 (the offline substrate for everything)
 
-`fake_sim` still mirrors the obsolete 3379 budget (no pose telemetry, nulled gates,
-velocity-integrating dynamics). Rebuild it to mirror measured 3390:
+> **Status (2026-07-26): DONE — gate met.** `tools/fake_sim.py` rebuilt as the
+> measured-3390 mirror (commit `bd7cf4e`). Full pose telemetry at measured rates
+> (ATTITUDE ~115 Hz with the pitch-flicker quirk, LOCAL_POSITION_NED ~94 Hz,
+> ODOMETRY ~73 Hz with body-frame velocity, IMU, actuator echo — MAVLink 2, since
+> ODOMETRY/ACTUATOR_OUTPUT_STATUS are v2-only messages); real 6-gate map at race
+> start/reset only; rate dynamics with yaw gain 0.886, legacy −2.572×, no damping,
+> tilted spawn reproducing the rest IMU/quat; velocity-setpoint runaway; ground
+> pinning + threat-1 scrape spam; auto-arm, ~3.3 s countdown, false-start DSQ
+> (modelled as frozen gate index — a guess), plane-crossing advancement (working
+> assumption). `probe.py --control-check` against it reproduces the Session 2b
+> shape (liftoff at the 0.30 sweep step, 0.500/0.500/0.443 readbacks, −2.572 A/B,
+> real gate table, −3.18 motor differential). 21 tests + ruff green.
+> `hover_thrust` is a config constant (0.25) pending the real bracket (§ Phase 0).
+
+`fake_sim` previously mirrored the obsolete 3379 budget (no pose telemetry, nulled
+gates, velocity-integrating dynamics). Rebuilt to mirror measured 3390:
 
 - Emit `LOCAL_POSITION_NED` (~94 Hz), `ODOMETRY` with quaternion (~73 Hz),
   `ATTITUDE` (~115 Hz), `HIGHRES_IMU`, `ACTUATOR_OUTPUT_STATUS`, race status, and
@@ -141,6 +155,19 @@ dynamics unit tests (rate tracking, gravity, ground contact); reset/countdown te
 ---
 
 ## Phase 2 — `PoseTelemetryEstimator` (thin)
+
+> **Status (2026-07-26): DONE — gate met.** `PoseTelemetryEstimator` in
+> `aigp.estimation`: position/world-velocity from `LOCAL_POSITION_NED`, attitude
+> from the `ODOMETRY` quaternion via the now-public
+> `aigp.state.vehicle_state.quat_to_rpy`, angular rate from the `HIGHRES_IMU`
+> gyro. `StateEstimate` extended with `attitude_quat`, `angular_velocity`, and
+> `stale`/`stale_sources` (per-source, window default 0.5 s, wall-clock receive
+> timestamps — `VehicleState.position_time_us` added for this). Tests
+> (`tests/test_estimator.py`): quat→euler round-trips incl. yaw ≈ ±π, the
+> recorded Session-2b pad pose, flicker immunity (attitude follows the quat, not
+> the euler stream), body-vs-world velocity source, per-source staleness, and a
+> live fake_sim run (stable −0.311 pitch while the raw ATTITUDE stream visibly
+> flickers, then link-kill → all sources stale). 35 tests + ruff green.
 
 Replace `PassthroughEstimator`'s dead odometry path with the live sources:
 position/velocity from `LOCAL_POSITION_NED`, attitude from the `ODOMETRY` quaternion
@@ -271,8 +298,8 @@ measures everything this plan depends on in one session.
 | Phase | Deliverable | Hard gate |
 |---|---|---|
 | 0 | Remaining probe answers (hover, §4, §5, DSQ) | Recorded in `sim_findings.md` |
-| 1 | `fake_sim` v2 mirroring measured 3390 | Probe output shape matches real; tests green |
-| 2 | `PoseTelemetryEstimator` | Correct pose from live sources; quat edge cases tested |
+| 1 | ✅ `fake_sim` v2 mirroring measured 3390 (2026-07-26) | Probe output shape matches real; tests green |
+| 2 | ✅ `PoseTelemetryEstimator` (2026-07-26) | Correct pose from live sources; quat edge cases tested |
 | 3 | `CascadeRateController` | Real sim: takeoff → translate → stop → 10 s hold |
 | 4 | `WaypointPlanner` + retry | All 6 gates + injected miss recovered on `fake_sim` v2 |
 | 5 | `RaceMission` + entry point | **Real sim: full course, `is_finished`, no input** |
