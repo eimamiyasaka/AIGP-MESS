@@ -12,6 +12,12 @@ superseded by live measurement of 3390** (Sessions 1–2b, 2026-07-25, recorded 
 `sim_findings.md`): the pose telemetry is back, the gate map is real, and the control
 interface is precisely characterised. This plan is built only on measured facts.
 
+> **Progress (2026-07-26):** Phases 1, 2 and 4 are **done** (dated status blocks
+> below). Phase 3's **offline gate is met**; its real-sim half (the user-run
+> `tools/flight_check.py` session — hover-thrust bracket + §4 observation) is
+> still pending and also closes Phase 0. **Next: Phase 5** — the `RaceMission`
+> upgrade + `tools/run_vq1.py`, the VQ1 deliverable.
+
 ---
 
 ## Measured reality (the facts this plan stands on — `sim_findings.md`)
