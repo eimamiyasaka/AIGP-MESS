@@ -84,6 +84,7 @@ class MAVLinkBridge:
         self._track_chunks: dict[int, dict[int, bytes]] = {}
         self._track_expected: dict[int, int] = {}
         self._last_track_count: int | None = None
+        self._last_collision_log_t = 0.0
 
         self._counts: dict[str, int] = defaultdict(int)
         self._rx_times: dict[str, deque[float]] = defaultdict(lambda: deque(maxlen=200))
@@ -381,8 +382,16 @@ class MAVLinkBridge:
             self._track_expected[tid] = msg.packets
 
         elif mtype == "COLLISION":
-            log.info("collision id=%s threat=%s impulse=%.3f kg·m/s",
-                     msg.id, msg.threat_level, msg.horizontal_minimum_delta)
+            # Ground scrapes emit threat-1 collisions at command rate (observed
+            # 2026-07-25) — rate-limit the INFO log so it cannot drown a session.
+            now_mono = time.monotonic()
+            if now_mono - self._last_collision_log_t >= 1.0:
+                log.info("collision id=%s threat=%s impulse=%.3f kg·m/s",
+                         msg.id, msg.threat_level, msg.horizontal_minimum_delta)
+                self._last_collision_log_t = now_mono
+            else:
+                log.debug("collision id=%s threat=%s impulse=%.3f kg·m/s",
+                          msg.id, msg.threat_level, msg.horizontal_minimum_delta)
             if self._on_collision is not None:
                 try:
                     self._on_collision(msg.id, msg.threat_level,

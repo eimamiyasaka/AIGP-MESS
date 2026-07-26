@@ -313,9 +313,23 @@ def _reset_and_settle(bridge: MAVLinkBridge, wait_s: float = 3.0) -> None:
     bridge.reset_sim()
     time.sleep(wait_s)
     bridge.arm()  # no-op on the real sim (auto-armed); fake_sim needs it after reset
+    # A reset restarts a countdown (race_start_boot_time_ms lands ~3.3 s after
+    # boot). Moving before it elapses DSQs the run as a false start (observed
+    # 2026-07-25) — wait for the start time to pass before any motion command.
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        rs = bridge.latest().race_status
+        if rs.race_start_boot_time_ms >= 0 and \
+                rs.sim_boot_time_ms >= rs.race_start_boot_time_ms:
+            break
+        time.sleep(0.1)
     s = bridge.latest()
+    rs = s.race_status
+    if rs.race_start_boot_time_ms < 0 or rs.sim_boot_time_ms < rs.race_start_boot_time_ms:
+        print("  [reset] WARNING: race start time did not elapse within 10 s; "
+              "motion now may be a false start")
     print(f"  [reset] armed={s.armed} start_ms={s.race_status.race_start_boot_time_ms} "
-          f"pos_ned={_fmt_vec(s.position_ned)}")
+          f"sim_ms={s.race_status.sim_boot_time_ms} pos_ned={_fmt_vec(s.position_ned)}")
 
 
 def _takeoff(bridge: MAVLinkBridge, hover: float, seconds: float = 1.5) -> None:
@@ -373,12 +387,13 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     _print_gates(s)
 
     # -- 2. thrust sweep from rest --------------------------------------------
-    print("\n-- [2/7] thrust sweep from rest: 0.30 -> 0.80, 2 s each, stop once airborne")
+    print("\n-- [2/7] thrust sweep from rest: 0.10 -> 0.60, 2 s each, stop once airborne")
     print("  (ground contact pins the drone until thrust exceeds weight, so the first")
-    print("   step that lifts it brackets the hover thrust)")
+    print("   step that lifts it brackets the hover thrust; 2026-07-25 run was already")
+    print("   climbing at 0.30, so hover is below that)")
     liftoff: float | None = None
     for i in range(11):
-        thrust = 0.30 + 0.05 * i
+        thrust = 0.10 + 0.05 * i
         r = _stream_sample(bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 2.0)
         s = bridge.latest()
         z = s.position_ned[2] if s.position_ned is not None else float("nan")
@@ -392,8 +407,8 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
             break
     hover = hover_thrust_override if hover_thrust_override is not None else liftoff
     if hover is None:
-        hover = 0.70
-        print("  WARNING: no liftoff detected up to 0.80; using fallback hover=0.70")
+        hover = 0.30
+        print("  WARNING: no liftoff detected up to 0.60; using fallback hover=0.30")
     else:
         print(f"  liftoff at thrust≈{liftoff:.2f}; using hover={hover:.2f} for later sections")
 
