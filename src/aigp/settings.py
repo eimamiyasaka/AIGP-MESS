@@ -22,30 +22,38 @@ class VisionConfig:
 
 @dataclass(frozen=True)
 class FakeSimConfig:
-    """Offline simulator stub config.
+    """Offline simulator config.
 
-    Mirrors ``AIGP_3379``: emits only the telemetry the real sim still publishes
-    (IMU, race status, poseless track header, motor outputs) and integrates
-    commanded motion. The disabled streams (attitude / local position / odometry)
-    and the old canned-circle knobs are intentionally gone. All fields default so
-    older/newer config files both load.
+    Mirrors the *measured* ``AIGP_VQ1_3390`` (docs/sim_findings.md): full pose
+    telemetry at the observed rates, rigid-body rate/thrust dynamics with no
+    velocity damping, the real 6-gate map at race start / reset, and the race
+    protocol (countdown, false-start DSQ, gate-plane advancement). All fields
+    default so older/newer config files both load.
     """
 
     udp_url: str
     system_id: int = 1
     component_id: int = 1
-    heartbeat_hz: float = 2.0
-    imu_hz: float = 200.0
-    race_status_hz: float = 5.0
-    track_hz: float = 0.5
+    # Emit rates, Hz (measured on 3390 — sim_findings.md §1).
+    heartbeat_hz: float = 10.0
+    timesync_hz: float = 9.0
+    attitude_hz: float = 115.0
+    local_position_hz: float = 94.0
+    odometry_hz: float = 73.0
+    imu_hz: float = 95.0
+    actuator_status_hz: float = 94.0
+    race_status_hz: float = 4.0
+    collision_hz: float = 90.0            # threat-1 spam rate while ground-scraping
     physics_hz: float = 120.0
-    # Commanded-motion model.
-    start_altitude_m: float = -2.0        # NED D the drone spawns/holds at
-    velocity_tau_s: float = 0.3           # first-order velocity lag
-    position_gain: float = 1.0            # position error -> velocity (1/s)
-    max_speed_mps: float = 5.0            # saturates commanded velocity
-    capture_radius_m: float = 1.5         # lateral tolerance for a gate pass
-    race_start_delay_s: float = 1.0       # race goes active this long after arming
+    # Dynamics constants.
+    hover_thrust: float = 0.25            # real value only known to be < 0.30
+    rate_tau_s: float = 0.05              # body-rate first-order tracking lag
+    yaw_rate_gain: float = 0.886          # measured 0.443 readback for 0.5 commanded
+    legacy_rate_scale: float = -2.572     # type_mask 128 (bit 16 clear) scaling
+    gravity: float = 9.81
+    # Race protocol.
+    race_prep_delay_s: float = 1.5        # boot -> session start (auto-arm + track data)
+    countdown_s: float = 3.3              # session start/reset -> race_start_boot_time_ms
     # Synthetic camera (opt-in; the real sim's camera is the perception target,
     # so this is only a smoke-test substrate, off by default).
     camera_enabled: bool = False
@@ -53,7 +61,7 @@ class FakeSimConfig:
     camera_port: int = 5600
     camera_hz: float = 30.0
     camera_width: int = 640
-    camera_height: int = 480
+    camera_height: int = 360
 
 
 @dataclass(frozen=True)
