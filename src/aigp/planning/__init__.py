@@ -11,6 +11,9 @@ from aigp.state.vehicle_state import VehicleState
 class Setpoint:
     position: tuple[float, float, float]  # NED [m]
     yaw: float                             # [rad]
+    # Per-leg speed cap [m/s]; None uses the controller's cruise cap. Lets the
+    # Phase 4 planner slow individual legs (e.g. through gate planes).
+    max_speed: float | None = None
 
 
 class Planner(Protocol):

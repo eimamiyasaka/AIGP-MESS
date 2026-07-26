@@ -184,6 +184,28 @@ recorded Session-2b telemetry shapes.
 
 ## Phase 3 — `CascadeRateController`
 
+> **Status (2026-07-26): OFFLINE GATE MET.** `CascadeRateController`
+> (`aigp.control`): outer P position→velocity (magnitude-capped, per-setpoint
+> override via the new `Setpoint.max_speed`), middle PI-D velocity→desired
+> world acceleration → specific-force vector → yaw-rotated tilt (norm-capped
+> ~20°) + thrust around the hover constant (conditional integration + clamp as
+> anti-windup, floor on the upward specific force so beyond-free-fall demands
+> can't flip the tilt math), inner P attitude→body rates with yaw error wrapped
+> to ±π (spawn yaw ≈ −π), all through `send_rates` only. Stale estimate → zero
+> rates at hover thrust. All gains/caps in `[control]` (defaults in code; an
+> empty section works). `command_rate_hz` set to 90. Offline gate green on
+> fake_sim v2: tilted-pad takeoff → climb to 2 m → 10 m translate along the
+> nose → stop → 10 s hold (hold error mean ~0.06 m, peak speed ~0.14 m/s, zero
+> post-takeoff scrapes); 21 unit tests cover tilt direction across yaws incl.
+> −π, caps, anti-windup, yaw wrap, staleness. `tools/flight_check.py` (probe
+> style: `--udp-url`/`--config`) runs the same manoeuvre, prints hold stats +
+> the settled hover thrust (bracketing the real constant) + any
+> `active_gate_index` change (§4), then resets the sim — verified against
+> fake_sim (settled thrust read back 0.2500 exactly). 57 tests + ruff green.
+> **Remaining for the full Phase 3 gate: the user-run real-sim
+> `flight_check.py` session** (same manoeuvre live, record hover thrust and
+> the §4 advance condition in `sim_findings.md`).
+
 Desired position/velocity → `send_rates`, at 90 Hz:
 
 - Outer P loop: position error → desired world velocity (capped, e.g. 3 m/s cruise,
@@ -300,7 +322,7 @@ measures everything this plan depends on in one session.
 | 0 | Remaining probe answers (hover, §4, §5, DSQ) | Recorded in `sim_findings.md` |
 | 1 | ✅ `fake_sim` v2 mirroring measured 3390 (2026-07-26) | Probe output shape matches real; tests green |
 | 2 | ✅ `PoseTelemetryEstimator` (2026-07-26) | Correct pose from live sources; quat edge cases tested |
-| 3 | `CascadeRateController` | Real sim: takeoff → translate → stop → 10 s hold |
+| 3 | 🟡 `CascadeRateController` (2026-07-26, offline gate met) | Real sim: takeoff → translate → stop → 10 s hold (`tools/flight_check.py`, user-run) |
 | 4 | `WaypointPlanner` + retry | All 6 gates + injected miss recovered on `fake_sim` v2 |
 | 5 | `RaceMission` + entry point | **Real sim: full course, `is_finished`, no input** |
 | 6 | Tuning & repeatability | **≥ 5 consecutive clean completions** |

@@ -6,8 +6,8 @@
 # pymavlink-style URL. "udpin" listens on the address; "udpout" pushes to it.
 udp_url = "udpin:127.0.0.1:14550"
 heartbeat_hz = 2
-# Pipeline command rate (within the spec's 50-120 Hz window).
-command_rate_hz = 100
+# Pipeline command rate. Spec requires strictly below 100 Hz.
+command_rate_hz = 90
 # System / component IDs we present as on the bus.
 system_id = 1
 component_id = 191
@@ -73,3 +73,17 @@ hover_z = -2.0
 hover_yaw = 0.0
 
 [control]
+# CascadeRateController gains/caps (all optional — code defaults match these).
+# hover_thrust: real sim only known < 0.30; 0.25 matches fake_sim's constant.
+hover_thrust = 0.25
+pos_p = 1.0        # position error -> velocity reference [1/s]
+max_speed = 3.0    # cruise velocity cap [m/s] (per-setpoint override possible)
+vel_p = 3.5        # velocity error -> acceleration [(m/s^2)/(m/s)]
+vel_i = 0.4        # integral gain (anti-windup: conditional + clamped)
+vel_d = 0.0
+i_limit = 2.0      # per-axis integral clamp [m/s^2]
+tilt_max = 0.35    # tilt cap [rad] (~20 deg)
+att_p = 6.0        # attitude error -> body rate [1/s]
+yaw_p = 3.0
+max_rate = 3.0     # roll/pitch rate cap [rad/s]
+max_yaw_rate = 1.5
