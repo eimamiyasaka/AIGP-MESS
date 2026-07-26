@@ -72,7 +72,33 @@ race_status: active_gate=0 last_gate_race_time=-1 is_active=True is_finished=Fal
     (+0.311 / −0.311 rad between samples) while roll and yaw stay fixed — likely an
     euler-extraction artifact near yaw = ±π. Prefer the `ODOMETRY` quaternion as the
     attitude source; re-check once the drone actually rotates.
-- Track header: still `0 gate(s)` for the full 60 s — no usable gate count or poses.
+- Track header: `0 gate(s)` when connecting mid-session — but see below: **the full
+  gate map arrives at race start / after a reset.**
+- **THE GATE MAP IS REAL (Session 2b, 2026-07-25).** After a sim reset, track data
+  arrived with **6 gates carrying genuine poses** — positions, orientations, and
+  dimensions are NOT nulled on 3390:
+
+  | id | pos_ned (N, E, D) | quat (w,x,y,z) | w × h |
+  |---|---|---|---|
+  | 0 | (−23.30, −0.40, −0.03) | (0.707, 0, 0, 0.707) | 2.72 × 2.72 |
+  | 1 | (−46.89, −2.50, 5.07) | (0.707, 0, 0, 0.707) | 2.72 × 2.72 |
+  | 2 | (−74.59, 1.20, 13.67) | (0.707, 0, 0, 0.707) | 2.72 × 2.72 |
+  | 3 | (−111.49, −5.10, 24.57) | (0.707, 0, 0, 0.707) | 2.72 × 2.72 |
+  | 4 | (−135.49, −0.80, 25.36) | (0.707, 0, 0, 0.707) | 2.72 × 2.72 |
+  | 5 | (−159.19, −4.40, 25.97) | (0.707, 0, 0, 0.707) | 2.72 × 2.72 |
+
+  The course runs along −x (exactly where the nose points), ~160 m long, descending
+  ~26 m (NED z-down), with small ±5 m lateral offsets. All gates share one orientation
+  (90° about z → gate plane normal along the x axis) and the 2.72 m outer dimension
+  matches the spec's 2.7 m outer boundary. **Combined with live pose telemetry, VQ1 is
+  a known-map waypoint problem again.**
+- **False starts DSQ (Session 2b).** A reset restarts a countdown:
+  `race_start_boot_time_ms` lands ~3.3 s after (re)boot, and runs where we commanded
+  motion around/before that instant were **disqualified as false starts** (observed in
+  the sim UI). The mission must hold still until
+  `sim_boot_time_ms >= race_start_boot_time_ms` (the probe's reset helper now waits
+  for this). How a DSQ manifests in telemetry is still unknown — capture race_status
+  during a deliberate false start if the chance arises.
 - **Start pose:** yaw ≈ −π — the nose points along −x ("south" in NED), so a
   "north" (+x) velocity command flies the drone backwards, away from the course.
   Motion commands must be taken along the current yaw (probe now does this).
@@ -115,12 +141,39 @@ camera: total=3566 (59.4 fps)  unique=1785 (29.7 fps)  duplicates=1781
 - Camera intrinsics: per spec (`fx=fy=320`, `cx=320`, `cy=180`, no distortion);
   nothing observed contradicts it.
 
-## 3. Control authority — measured on 3390 (2026-07-25, first `--control-check` run)
+## 3. Control authority — measured on 3390 (2026-07-25)
 
-**Caveat on numbers below:** the run's first section (velocity setpoint) put the drone
-into a ~30 m/s undamped runaway that contaminated every later section (it ended 1,850 m
-above the course). Qualitative findings are solid; the starred quantities need one clean
-re-run with the reset-isolated check.
+Two runs: the first (sequential) was contaminated by a velocity-setpoint runaway; the
+second (reset-isolated, "Session 2b") re-measured the starred numbers cleanly. Where
+they differ, Session 2b wins.
+
+**Session 2b clean results:**
+- Rate calibration (airborne, 2 s each): commanded 0.5 rad/s → mean gyro **pitch
+  0.499, roll 0.500** (exact), **yaw 0.443** — the yaw shortfall (~11%) reproduced
+  across both runs (0.433/0.443), so treat yaw as having a slightly lower tracking
+  gain or slew limit; closed-loop yaw control absorbs this.
+- Bit-16 A/B, clean: **−2.572 ratio confirmed** (legacy mask inverted and ~2.6x).
+- Thrust: **liftoff already at 0.30** (first sweep step — climbing ~1 m/s² at 0.30,
+  z −11.8 m by 0.35). True hover is **below 0.30**; idle motor output at rest is 0.05.
+  Re-run the sweep (now 0.10 → 0.60) to bracket it.
+- Attitude-hold dwell at 0.30: gyro exactly zero (peak 0.000) — but the hold keeps
+  the **initial pad attitude (17.8° nose-up)**, so the tilted thrust vector
+  accelerated the drone to ~9.5 m/s horizontally (toward −x, the course direction)
+  over the dwell. Zero-rates hold ≠ level hover: the outer loop must actively level
+  the drone after takeoff.
+- Motors, clean from rest: collective 0.35 lifts (z −6.6 m in 2 s); rpm echo exact.
+  Differential FL/FR=0.40 / BL/BR=0.30 → mean gyro pitch **−3.18 rad/s, reproducing
+  the first run exactly**: commanding the "front" pair high pitches nose-DOWN, so
+  actuator indices 0/1 are the REAR pair (or pitch sign is inverted) — the assumed
+  FL/FR/BL/BR order is wrong in exactly one consistent way. Motors are fallback only;
+  resolve the labels if we ever need them.
+- Velocity probe (2 s, from rest): drove the drone into the ground — a stream of
+  threat-1 environment collisions (impulse 0.005–0.114) at command rate, confirming
+  both that velocity setpoints remain broken and that **ground scrapes spam threat-1
+  COLLISION messages** (the bridge now rate-limits the log; the mission must not
+  treat threat-1 scrapes as terminal).
+- Position setpoint probe: output drowned by the collision spam — behaviour still
+  unknown; low priority now that the waypoint cascade is the plan.
 
 - **`SET_ATTITUDE_TARGET` rates + thrust: HONOURED, PRECISELY — this is our control
   path.** Commanded 0.5 rad/s read back as mean gyro **0.500** on pitch and **0.500**
@@ -206,9 +259,19 @@ Observed over `uv run python tools/probe.py --duration 60` on `AIGP_VQ1_3390`
 
 ---
 
-## Verdict — can we fly vision + inertial only?
+## Verdict (2026-07-25)
 
-> TODO — one paragraph. Green-light Phase 1 (gate detection looks feasible on the frame
-> corpus, a controllable setpoint type exists), or flag a blocker (gates not visually
-> distinguishable, no honoured setpoint type / no self-stabilisation, camera too slow)
-> that changes the Phase 1–3 approach.
+**Green light — and the problem is easier than planned.** VQ1 on `AIGP_VQ1_3390` is a
+**known-map waypoint problem with full state feedback**: live position/velocity
+(`LOCAL_POSITION_NED`) and attitude (`ODOMETRY` quaternion), plus a real 6-gate map
+(~160 m along −x, descending 26 m) delivered at race start. The control interface is
+the sim's exact internal body-rate controller (`send_rates`, bit 16 always set);
+velocity setpoints are broken and must never be used. What we build: a cascaded
+position/velocity → tilt + thrust → body-rates controller, a waypoint sequencer
+through the six gate centres, and a mission layer that (a) **waits for
+`sim_boot_time_ms >= race_start_boot_time_ms` before moving — a false start is a
+DSQ**, (b) confirms each pass via `active_gate_index`, and (c) tolerates threat-1
+scrapes. The camera (30 Hz, trivially detectable gates) is demoted to an optional
+cross-check. Remaining unknowns, none blocking: exact hover thrust (<0.30 — re-sweep
+from 0.10), the `active_gate_index` advance condition, gate-collision behaviour, and
+how a DSQ shows up in telemetry.
