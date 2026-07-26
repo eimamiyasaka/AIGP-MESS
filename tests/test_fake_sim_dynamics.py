@@ -187,7 +187,9 @@ def test_ground_scrape_spams_threat1_collisions(bridge_and_sim):
     bridge, collisions = bridge_and_sim
     _wait_start(bridge)
     # Lift off with the spawn tilt (builds -x speed), then cut thrust and fall.
-    _stream(lambda: bridge.send_rates(0.0, 0.0, 0.0, HOVER + 0.05), 2.0)
+    # 1.5 s of drift keeps the landing slide within the pad plateau (terrain
+    # descends past gate 0's x now that it follows the measured gate map).
+    _stream(lambda: bridge.send_rates(0.0, 0.0, 0.0, HOVER + 0.05), 1.5)
     _stream(lambda: bridge.send_rates(0.0, 0.0, 0.0, 0.0), 2.5)
 
     scrapes = [c for c in collisions if c[0] == 1002 and c[1] == 1]

@@ -104,8 +104,34 @@ GATES: tuple[tuple[int, Vec3, Quat, float, float], ...] = (
 # the measured -3.140 branch.
 _SPAWN_POS: Vec3 = (0.0, 0.0, 0.02)
 _SPAWN_RPY: Vec3 = (0.0, -0.311, -3.1406)
-_GROUND_D = 0.02          # NED down of the ground plane the pad sits on
+_GROUND_D = 0.02          # NED down of the ground the pad sits on (measured rest pose)
 _MOTOR_IDLE = 0.05        # actuator echo at rest (measured)
+
+# Terrain profile. Measured at the pad: the drone rests pinned at d = 0.02 and ground
+# scrapes spam threat-1 collisions (sim_findings §3). But a GLOBAL plane at pad level
+# would contradict the other measured fact: the real gate map descends to d ≈ 26 m
+# BELOW the pad (gates 1-5, §1), and the course must be flyable through each gate's
+# full aperture. The canyon profile is unmeasured; the minimal model consistent with
+# both facts is a plateau at the measured pad level through gate 0 (whose centre sits
+# at pad level), then piecewise-linear descent gate-to-gate with the terrain held
+# _TERRAIN_CLEARANCE below each gate centre so the whole aperture (outer half-height
+# 1.36 m) stays airborne.
+_TERRAIN_CLEARANCE = 3.0
+_TERRAIN_STATIONS: tuple[tuple[float, float], ...] = (
+    (GATES[0][1][0], _GROUND_D),
+    *((g[1][0], g[1][2] + _TERRAIN_CLEARANCE) for g in GATES[1:]),
+)
+
+
+def _terrain_d(n: float) -> float:
+    """NED-down of the ground under north-coordinate n (piecewise linear)."""
+    if n >= _TERRAIN_STATIONS[0][0]:
+        return _GROUND_D
+    for (n1, d1), (n0, d0) in zip(_TERRAIN_STATIONS, _TERRAIN_STATIONS[1:], strict=False):
+        if n >= n0:  # stations run toward -x: n1 > n >= n0
+            t = (n1 - n) / (n1 - n0)
+            return d1 + t * (d0 - d1)
+    return _TERRAIN_STATIONS[-1][1]
 
 # Velocity-setpoint runaway (measured broken — Session 2: a 4 s "1 m/s nose-forward"
 # command produced ~15 m/s horizontal AWAY from the commanded direction and ~-28 m/s
@@ -351,13 +377,14 @@ class Dynamics:
                 self._vel[i] += a_world[i] * dt
                 self._pos[i] += self._vel[i] * dt
 
-            # Ground plane: contact pins the drone until thrust exceeds weight.
-            # Arriving with horizontal momentum instead slides it along the ground
-            # (no friction — nothing damps velocity), which the real sim reports as
-            # threat-1 environment collisions at command rate.
+            # Ground contact (local terrain — see _terrain_d): pins the drone until
+            # thrust exceeds weight. Arriving with horizontal momentum instead
+            # slides it along the ground (no friction — nothing damps velocity),
+            # which the real sim reports as threat-1 collisions at command rate.
             self._scraping = False
-            if self._pos[2] >= _GROUND_D:
-                self._pos[2] = _GROUND_D
+            ground_d = _terrain_d(self._pos[0])
+            if self._pos[2] >= ground_d:
+                self._pos[2] = ground_d
                 impact_vd = max(self._vel[2], 0.0)
                 if self._vel[2] > 0.0:
                     self._vel[2] = 0.0

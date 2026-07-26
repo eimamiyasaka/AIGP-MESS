@@ -236,6 +236,33 @@ route. Green tests + ruff.
 
 ## Phase 4 — `WaypointPlanner`
 
+> **Status (2026-07-26): DONE — gate met.** `WaypointPlanner` (`aigp.planning`):
+> route read from track data on first sight (never hardcoded) and validated
+> before moving (count == `expected_gates`, finite poses, sane bounds, unit
+> quats — else terminal abort with reason); per gate an approach point
+> (`approach_dist_m` = 4 m), aim centre, and exit point (`exit_dist_m` = 3 m)
+> on the gate normal (local +y, oriented toward the previous route point), all
+> aimed `gate_aim_up_m` = 0.5 m above centre (inside the 0.75 m inner
+> half-aperture — gate 0's centre sits at ground level). `active_gate_index`
+> increments are the ONLY pass confirmation, counted relative to the index at
+> route build (it survives resets and never rewinds). Miss = reaching/passing
+> the exit with no increment → return to approach and re-run at `retry_speed`,
+> ≤ `max_retries`, then abort with reason for Phase 5. Yaw faces the flight
+> direction (gate normal through the plane). Per-leg speeds ride on
+> `Setpoint.max_speed` (`cruise_speed` 3 / `gate_speed` 1.5 / `retry_speed`
+> 0.8). All knobs in typed `PlanningConfig` with defaults. **fake_sim fidelity
+> fix uncovered by this phase:** the global pad-level ground plane buried
+> gates 1–5 (the measured map descends 26 m below the pad) — replaced with a
+> pad plateau through gate 0 + piecewise-linear canyon descent holding terrain
+> 3 m below each gate centre (comment in `fake_sim.py` cites the measured
+> facts; the canyon profile itself is unmeasured). Gate met on fake_sim v2:
+> planner + CascadeRateController clear all 6 gates and recover a deliberately
+> injected miss (index suppressed at gate 2 until the retry crossing runs) in
+> ~87 s, zero post-takeoff scrapes; 12 unit tests hand-check the route
+> geometry against the recorded map, validation aborts, index-authoritative
+> sequencing (incl. nonzero base index), and the miss/retry/abort ladder.
+> 69 tests + ruff green.
+
 - Read the gate map from track data at race start (never hardcoded; assert 6 gates
   with plausible poses, else abort before moving).
 - Build the route: for each gate in index order, an approach point ~4 m before the
@@ -323,7 +350,7 @@ measures everything this plan depends on in one session.
 | 1 | ✅ `fake_sim` v2 mirroring measured 3390 (2026-07-26) | Probe output shape matches real; tests green |
 | 2 | ✅ `PoseTelemetryEstimator` (2026-07-26) | Correct pose from live sources; quat edge cases tested |
 | 3 | 🟡 `CascadeRateController` (2026-07-26, offline gate met) | Real sim: takeoff → translate → stop → 10 s hold (`tools/flight_check.py`, user-run) |
-| 4 | `WaypointPlanner` + retry | All 6 gates + injected miss recovered on `fake_sim` v2 |
+| 4 | ✅ `WaypointPlanner` + retry (2026-07-26) | All 6 gates + injected miss recovered on `fake_sim` v2 |
 | 5 | `RaceMission` + entry point | **Real sim: full course, `is_finished`, no input** |
 | 6 | Tuning & repeatability | **≥ 5 consecutive clean completions** |
 

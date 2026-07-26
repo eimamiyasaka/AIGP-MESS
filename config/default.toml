@@ -71,6 +71,19 @@ hover_x = 0.0
 hover_y = 0.0
 hover_z = -2.0
 hover_yaw = 0.0
+# WaypointPlanner route geometry (all optional — code defaults match these).
+approach_dist_m = 4.0   # approach point this far before the gate plane
+exit_dist_m = 3.0       # exit point this far past it
+gate_aim_up_m = 0.5     # aim above gate centres (inner half-height 0.75 m;
+#                         gate 0's centre sits at ground level)
+capture_radius_m = 1.0  # waypoint arrival radius
+# Per-leg speed caps [m/s]: cruise between gates, slow through the plane,
+# slower still when re-running a missed leg.
+cruise_speed = 3.0
+gate_speed = 1.5
+retry_speed = 0.8
+max_retries = 2         # re-runs per gate before mission abort
+expected_gates = 6      # map validation: anything else aborts before moving
 
 [control]
 # CascadeRateController gains/caps (all optional — code defaults match these).

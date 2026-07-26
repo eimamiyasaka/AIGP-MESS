@@ -77,10 +77,28 @@ class MissionConfig:
 
 @dataclass(frozen=True)
 class PlanningConfig:
+    """Planner knobs. hover_* feed the no-op HoverPlanner; the rest are the
+    WaypointPlanner route geometry and per-leg speeds (all default so older
+    config files load)."""
+
     hover_x: float
     hover_y: float
     hover_z: float
     hover_yaw: float
+    # Route geometry [m].
+    approach_dist_m: float = 4.0     # approach point this far before the gate plane
+    exit_dist_m: float = 3.0         # exit point this far past it
+    gate_aim_up_m: float = 0.5       # aim this far ABOVE gate centres (inner half-
+    #                                  height is 0.75 m; gate 0's centre sits at
+    #                                  ground level, so pure centres would scrape)
+    capture_radius_m: float = 1.0    # waypoint arrival radius
+    # Per-leg speed caps [m/s].
+    cruise_speed: float = 3.0
+    gate_speed: float = 1.5          # through the gate plane
+    retry_speed: float = 0.8         # re-running a missed leg
+    # Miss handling / map validation.
+    max_retries: int = 2             # re-runs per gate before mission abort
+    expected_gates: int = 6
 
 
 @dataclass(frozen=True)
