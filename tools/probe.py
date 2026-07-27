@@ -15,6 +15,11 @@ to the sim — real or fake_sim — and reports the facts the rest of the VQ1 st
   --advance-check  drive gently forward and watch how active_gate_index advances.
   --reset-check    capture race status, send MAVLINK_CMD_SIM_RESET, and report
                    what changes over the next 10 s (index, start time, arm state).
+  --thrust-check   focused hover-thrust bracket: reset, sweep 0.10 -> 0.95 from
+                   rest, estimate hover from the airborne IMU specific force,
+                   verify with a short dwell, reset. (Session 3 follow-up: the
+                   first real flight_check diverged with hover=0.25 while
+                   commanding a mean of 0.84 — "hover < 0.30" does not hold.)
 
 This is instrumentation only: no physics, no perception, no flying the full course.
 Paste the output into docs/sim_findings.md.
@@ -574,6 +579,79 @@ def reset_check(bridge: MAVLinkBridge) -> None:
     print("=== RESET CHECK done ===")
 
 
+def thrust_check(bridge: MAVLinkBridge) -> None:
+    """Focused hover-thrust bracket (Session 3 follow-up, 2026-07-27).
+
+    The first real-sim flight_check session diverged violently with the assumed
+    hover constant 0.25: the controller commanded a MEAN thrust of 0.84 while
+    failing to hold altitude. That contradicts Session 2b's "liftoff at the
+    0.30 sweep step" note and matches Session 2's thrust-0.70 -> 0.95 g dwell.
+    This mode measures the scale cleanly and cheaply:
+
+      1. reset, wait out the countdown (false-start safe);
+      2. sweep thrust 0.10 -> 0.95 (0.05 steps, 2 s each, zero rates). While
+         ground-pinned the IMU reads ~1 g regardless; once airborne the
+         specific-force magnitude gives the scale directly:
+         |accel| = g * thrust / hover  =>  hover = thrust * g / |accel|;
+      3. 4 s verification dwell at the estimate (|accel| should read ~9.81);
+      4. reset, leaving the sim clean.
+
+    Paste the output into docs/sim_findings.md §3, then update
+    [control].hover_thrust (plus [fake_sim].hover_thrust and the code/test
+    defaults so the offline suite stays consistent).
+    """
+    g = 9.81
+    print("=== THRUST CHECK (hover bracket from rest) ===")
+    bridge.arm()
+    _wait_race_active(bridge)
+    _reset_and_settle(bridge)
+
+    estimates: list[tuple[float, float]] = []  # (commanded thrust, hover estimate)
+    liftoff: float | None = None
+    for i in range(18):
+        thrust = 0.10 + 0.05 * i
+        r = _stream_sample(bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 2.0)
+        s = bridge.latest()
+        z = s.position_ned[2] if s.position_ned is not None else float("nan")
+        vz = s.velocity_ned[2] if s.velocity_ned is not None else float("nan")
+        a = r["accel"]
+        amag = math.sqrt(sum(c * c for c in a)) if a is not None else float("nan")
+        line = f"  thrust={thrust:.2f}  z={z:7.2f}  vz={vz:6.2f}  |accel|={amag:5.2f}"
+        if z < -0.3 and math.isfinite(amag) and amag > 1.0:
+            liftoff = liftoff if liftoff is not None else thrust
+            estimates.append((thrust, thrust * g / amag))
+            line += f"  -> hover ~= {estimates[-1][1]:.3f}"
+        print(line)
+        if len(estimates) >= 2 or z < -8.0:
+            break
+
+    if not estimates:
+        print("\n  NO LIFTOFF up to the last step — thrust scaling matches NO prior "
+              "session; paste this into sim_findings and re-probe from scratch.")
+        _reset_and_settle(bridge)
+        return
+
+    hover = estimates[-1][1]
+    print(f"\n  liftoff at thrust~={liftoff:.2f}; hover estimate(s): "
+          + ", ".join(f"{h:.3f} (from step {t:.2f})" for t, h in estimates))
+    print(f"  verification dwell: 4 s at thrust={hover:.3f} "
+          "(airborne |accel| should read ~9.81; the pad tilt is held, so expect "
+          "a slow -x drift)")
+    r = _stream_sample(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover), 4.0)
+    a = r["accel"]
+    amag = math.sqrt(sum(c * c for c in a)) if a is not None else float("nan")
+    s = bridge.latest()
+    vz = s.velocity_ned[2] if s.velocity_ned is not None else float("nan")
+    print(f"  dwell: |accel|={amag:5.2f} (target 9.81)  vz={vz:6.2f}  "
+          f"gyro_peak={r['gyro_peak']:.3f}")
+    if math.isfinite(amag) and amag > 1.0:
+        print(f"  refined hover estimate: {hover * g / amag:.3f}")
+    print("\n  -> set [control].hover_thrust to the refined estimate "
+          "(and mirror it in [fake_sim].hover_thrust + code defaults)")
+    _reset_and_settle(bridge)
+    print("=== THRUST CHECK done ===")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="AIGP sim ground-truth probe (VQ1 Phase 0)")
     parser.add_argument("--config", type=Path, default=Path("config/default.toml"))
@@ -589,6 +667,8 @@ def main() -> int:
                         help="drive forward and watch active_gate_index")
     parser.add_argument("--reset-check", action="store_true",
                         help="send MAVLINK_CMD_SIM_RESET and report its observed effect")
+    parser.add_argument("--thrust-check", action="store_true",
+                        help="focused hover-thrust bracket (sweep 0.10-0.95 + dwell)")
     parser.add_argument("--hover-thrust", type=float, default=None,
                         help="control-check: skip trusting the sweep and use this value")
     args = parser.parse_args()
@@ -613,6 +693,8 @@ def main() -> int:
         time.sleep(2.0)  # let some telemetry land before reporting
         if args.control_check:
             control_check(bridge, collisions, hover_thrust_override=args.hover_thrust)
+        elif args.thrust_check:
+            thrust_check(bridge)
         elif args.advance_check:
             advance_check(bridge, collisions)
         elif args.reset_check:
