@@ -36,8 +36,17 @@ from aigp.control import CascadeRateController  # noqa: E402
 from aigp.estimation import PoseTelemetryEstimator, StateEstimate  # noqa: E402
 from aigp.planning import Setpoint  # noqa: E402
 from aigp.settings import load_config  # noqa: E402
+from aigp.telemetry import JsonlWriter, make_run_dir  # noqa: E402
 
 _START_MARGIN_MS = 200  # extra hold after race_start_boot_time_ms — false start = DSQ
+# Divergence guard: the 2026-07-27 real-sim session ran away for hundreds of
+# metres on a wrong hover constant. Past this error the manoeuvre is hopeless —
+# stop commanding and reset instead of flying further off the map.
+_ABORT_ERR_M = 30.0
+
+
+class _Diverged(Exception):
+    """Raised when a leg's position error exceeds _ABORT_ERR_M — skip to reset."""
 
 
 class _RatesTap:
@@ -125,6 +134,10 @@ def _fly_leg(bridge: MAVLinkBridge, tap: _RatesTap, ctl: CascadeRateController,
         e = est.update(bridge.latest(), [])
         ctl.step(e, sp, tap)  # type: ignore[arg-type]  (tap quacks like the bridge)
         watch.poll(bridge)
+        if math.dist(e.position, sp.position) > _ABORT_ERR_M:
+            print(f"  {label}: DIVERGED (err {math.dist(e.position, sp.position):.1f} m "
+                  f"at pos={tuple(round(p, 1) for p in e.position)}) — aborting")
+            raise _Diverged
         if tol is not None:
             err = math.dist(e.position, sp.position)
             if err < tol and _speed(e) < 0.3:
@@ -156,11 +169,20 @@ def main() -> int:
     url = args.udp_url or cfg.link.udp_url
     rate_hz = min(cfg.link.command_rate_hz, 95.0)  # spec: strictly below 100 Hz
 
+    # Full telemetry/command logging: the 2026-07-27 divergent session left no
+    # data to diagnose from — every flight_check now writes a runs/ bundle.
+    run_dir = make_run_dir(Path(cfg.logging.runs_dir), config_source=args.config)
+    print(f"logging to {run_dir}")
+
     collisions: list[tuple[int, int, float]] = []
-    with MAVLinkBridge(
+    with JsonlWriter(run_dir / "telemetry.jsonl") as telem_writer, \
+            JsonlWriter(run_dir / "commands.jsonl") as cmd_writer, \
+            MAVLinkBridge(
         url,
         system_id=cfg.link.system_id,
         component_id=cfg.link.component_id,
+        telemetry_writer=telem_writer,
+        commands_writer=cmd_writer,
         on_collision=lambda cid, threat, imp: collisions.append((cid, threat, imp)),
     ) as bridge:
         tap = _RatesTap(bridge)
@@ -176,40 +198,50 @@ def main() -> int:
         n0, e_0, d0 = e0.position
         print(f"start pose: pos=({n0:.2f}, {e_0:.2f}, {d0:.2f}) yaw={yaw0:.3f}")
 
-        # 1. Take off + climb, levelling the pad tilt immediately.
-        hover_pos = (n0, e_0, d0 - args.altitude)
-        hover_sp = Setpoint(position=hover_pos, yaw=yaw0)
-        print(f"takeoff to {args.altitude:.1f} m ...")
-        _fly_leg(bridge, tap, ctl, est, watch, hover_sp,
-                 seconds=15.0, rate_hz=rate_hz, tol=0.3, label="takeoff")
-
-        # 2. Translate along the current nose direction.
-        target = (hover_pos[0] + args.distance * math.cos(yaw0),
-                  hover_pos[1] + args.distance * math.sin(yaw0),
-                  hover_pos[2])
-        leg_sp = Setpoint(position=target, yaw=yaw0)
-        print(f"translating {args.distance:.1f} m along the nose to "
-              f"({target[0]:.2f}, {target[1]:.2f}, {target[2]:.2f}) ...")
-        _fly_leg(bridge, tap, ctl, est, watch, leg_sp,
-                 seconds=30.0, rate_hz=rate_hz, tol=0.5, label="translate")
-
-        # 3. Hold and measure.
-        print(f"holding {args.hold:.0f} s ...")
+        # 1–3 abort as a unit on divergence: with a wrong hover constant the
+        # 2026-07-27 session flew hundreds of metres off — stop and reset instead.
         pos_errs: list[float] = []
         speeds: list[float] = []
-        tap.thrusts.clear()
-        period = 1.0 / rate_hz
-        deadline = time.monotonic() + args.hold
         first = last = None
-        while time.monotonic() < deadline:
-            e = est.update(bridge.latest(), [])
-            ctl.step(e, leg_sp, tap)  # type: ignore[arg-type]
-            watch.poll(bridge)
-            pos_errs.append(math.dist(e.position, target))
-            speeds.append(_speed(e))
-            first = first or e.position
-            last = e.position
-            time.sleep(period)
+        try:
+            # 1. Take off + climb, levelling the pad tilt immediately.
+            hover_pos = (n0, e_0, d0 - args.altitude)
+            hover_sp = Setpoint(position=hover_pos, yaw=yaw0)
+            print(f"takeoff to {args.altitude:.1f} m ...")
+            _fly_leg(bridge, tap, ctl, est, watch, hover_sp,
+                     seconds=15.0, rate_hz=rate_hz, tol=0.3, label="takeoff")
+
+            # 2. Translate along the current nose direction.
+            target = (hover_pos[0] + args.distance * math.cos(yaw0),
+                      hover_pos[1] + args.distance * math.sin(yaw0),
+                      hover_pos[2])
+            leg_sp = Setpoint(position=target, yaw=yaw0)
+            print(f"translating {args.distance:.1f} m along the nose to "
+                  f"({target[0]:.2f}, {target[1]:.2f}, {target[2]:.2f}) ...")
+            _fly_leg(bridge, tap, ctl, est, watch, leg_sp,
+                     seconds=30.0, rate_hz=rate_hz, tol=0.5, label="translate")
+
+            # 3. Hold and measure.
+            print(f"holding {args.hold:.0f} s ...")
+            tap.thrusts.clear()
+            period = 1.0 / rate_hz
+            deadline = time.monotonic() + args.hold
+            while time.monotonic() < deadline:
+                e = est.update(bridge.latest(), [])
+                ctl.step(e, leg_sp, tap)  # type: ignore[arg-type]
+                watch.poll(bridge)
+                pos_errs.append(math.dist(e.position, target))
+                speeds.append(_speed(e))
+                first = first or e.position
+                last = e.position
+                if pos_errs[-1] > _ABORT_ERR_M:
+                    print(f"  hold: DIVERGED (err {pos_errs[-1]:.1f} m) — aborting")
+                    raise _Diverged
+                time.sleep(period)
+        except _Diverged:
+            print("  manoeuvre aborted — commanded-thrust stats below are the "
+                  "diagnostic (a mean far from [control].hover_thrust means the "
+                  "hover constant is wrong; run probe.py --thrust-check)")
 
         print("\n=== hold stats ===")
         if pos_errs:
