@@ -24,17 +24,29 @@ to the sim — real or fake_sim — and reports the facts the rest of the VQ1 st
 This is instrumentation only: no physics, no perception, no flying the full course.
 Paste the output into docs/sim_findings.md.
 
+VQ2 (`AIGP_3391`) additions: every airborne check falls back to the IMU
+specific-force magnitude when LOCAL_POSITION_NED is absent (the announced VQ2
+telemetry budget); `--ignore-pose` forces those fallback paths for offline
+testing against fake_sim; `--control-check --save-frames DIR` records every
+unique camera frame during the rate pulses (scene motion is the only absolute
+rotation-direction reference if the pose streams are gone); and
+`--corpus-flight` flies an open-loop takeoff + slow yaw scan + forward pulse
+to capture a varied frame corpus.
+
 Usage:
     uv run python tools/probe.py                          # observe via config/default.toml
-    uv run python tools/probe.py --duration 60 --save-frames runs/corpus_3390
-    uv run python tools/probe.py --control-check
+    uv run python tools/probe.py --duration 60 --save-frames runs/corpus_3391
+    uv run python tools/probe.py --control-check --save-frames runs/corpus_3391_pulses
     uv run python tools/probe.py --advance-check
     uv run python tools/probe.py --reset-check
+    uv run python tools/probe.py --thrust-check
+    uv run python tools/probe.py --corpus-flight --save-frames runs/corpus_3391_flight
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import math
 import sys
@@ -53,6 +65,38 @@ from aigp.state.vehicle_state import VehicleState  # noqa: E402
 
 # Streams the old sim sent that the VQ-style sim disables. The probe asserts absence.
 _DISABLED_STREAMS = ("ATTITUDE", "LOCAL_POSITION_NED", "ODOMETRY")
+
+# --ignore-pose: pretend the pose streams are absent, to exercise the VQ2
+# (telemetry-gone) code paths against fake_sim before a live session.
+_IGNORE_POSE = False
+
+
+def _pose_z(state: VehicleState) -> tuple[float, float]:
+    """(z, vz) from LOCAL_POSITION_NED; NaN when absent or --ignore-pose is set."""
+    z = vz = float("nan")
+    if not _IGNORE_POSE:
+        if state.position_ned is not None:
+            z = state.position_ned[2]
+        if state.velocity_ned is not None:
+            vz = state.velocity_ned[2]
+    return z, vz
+
+
+def _accel_mag(r: dict) -> float:
+    a = r["accel"]
+    return math.sqrt(sum(c * c for c in a)) if a is not None else float("nan")
+
+
+def _airborne(z: float, amag: float, g: float = 9.81) -> bool:
+    """Airborne test that survives a missing position stream.
+
+    With z available: left the pad. Without it: while ground-pinned the IMU
+    reads ~1 g regardless of thrust; once airborne the specific-force magnitude
+    is g*thrust/hover, so a sustained departure from g means flight.
+    """
+    if math.isfinite(z):
+        return z < -0.3
+    return math.isfinite(amag) and abs(amag - g) > 0.8
 
 
 def _fmt_vec(v: tuple[float, ...] | None, nd: int = 2) -> str:
@@ -350,7 +394,7 @@ def _forward_ned(bridge: MAVLinkBridge, speed: float = 1.0) -> tuple[float, floa
     "north" command would fly it backwards, away from the course. Falls back
     to north if attitude telemetry is unavailable.
     """
-    att = bridge.latest().attitude_rpy
+    att = None if _IGNORE_POSE else bridge.latest().attitude_rpy
     if att is None:
         return (speed, 0.0)
     yaw = att[2]
@@ -371,13 +415,22 @@ def _wait_race_active(bridge: MAVLinkBridge, timeout: float = 15.0) -> None:
         time.sleep(3.0)
 
 
-def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
-                  hover_thrust_override: float | None = None) -> None:
+def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog, cfg: Config,
+                  hover_thrust_override: float | None = None,
+                  save_dir: Path | None = None) -> None:
     print("=== CONTROL CHECK (isolated experiments, fresh reset each) ===")
     print("  Session-2 findings baked in: velocity setpoints run away (a 4 s command")
     print("  left ~30 m/s of undamped momentum), so rates+thrust experiments come first")
     print("  and the velocity/position probes are short final sections. Live pose")
     print("  telemetry is printed as ground truth. Watch the sim window throughout.\n")
+    stack = contextlib.ExitStack()
+    counter: _FrameCounter | None = None
+    if save_dir is not None:
+        counter = _FrameCounter(save_dir=save_dir, save_period_s=0.0)
+        stack.enter_context(
+            VisionBridge(counter.on_frame, host=cfg.vision.host, port=cfg.vision.port))
+        print(f"  saving every unique camera frame to {save_dir} (scene motion during")
+        print("  the rate pulses is the absolute rotation-direction reference)\n")
     bridge.arm()
     time.sleep(1.0)
     print(f"  armed={bridge.latest().armed}")
@@ -392,30 +445,37 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     _print_gates(s)
 
     # -- 2. thrust sweep from rest --------------------------------------------
-    print("\n-- [2/7] thrust sweep from rest: 0.10 -> 0.60, 2 s each, stop once airborne")
-    print("  (ground contact pins the drone until thrust exceeds weight, so the first")
-    print("   step that lifts it brackets the hover thrust; 2026-07-25 run was already")
-    print("   climbing at 0.30, so hover is below that)")
     liftoff: float | None = None
-    for i in range(11):
-        thrust = 0.10 + 0.05 * i
-        r = _stream_sample(bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 2.0)
-        s = bridge.latest()
-        z = s.position_ned[2] if s.position_ned is not None else float("nan")
-        vz = s.velocity_ned[2] if s.velocity_ned is not None else float("nan")
-        print(f"  thrust={thrust:.2f}  z={z:7.2f}  vz={vz:6.2f}  "
-              f"mean accel={_fmt_vec(r['accel'])}")
-        if liftoff is None and z < -0.3:
-            liftoff = thrust
-        if z < -5.0:
-            print("  clearly airborne; stopping sweep")
-            break
+    if hover_thrust_override is not None:
+        print(f"\n-- [2/7] thrust sweep skipped (--hover-thrust "
+              f"{hover_thrust_override:.3f} given)")
+    else:
+        print("\n-- [2/7] thrust sweep from rest: 0.10 -> 0.60, 2 s each, "
+              "stop once airborne")
+        print("  (ground contact pins the drone until thrust exceeds weight, so the first")
+        print("   step that lifts it brackets the hover thrust; without a position stream")
+        print("   airborne is judged from |accel| departing from 1 g)")
+        for i in range(11):
+            thrust = 0.10 + 0.05 * i
+            r = _stream_sample(
+                bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 2.0)
+            s = bridge.latest()
+            z, vz = _pose_z(s)
+            amag = _accel_mag(r)
+            print(f"  thrust={thrust:.2f}  z={z:7.2f}  vz={vz:6.2f}  |accel|={amag:5.2f}  "
+                  f"mean accel={_fmt_vec(r['accel'])}")
+            if liftoff is None and _airborne(z, amag):
+                liftoff = thrust
+            if z < -5.0 or (not math.isfinite(z) and liftoff is not None):
+                print("  clearly airborne; stopping sweep")
+                break
     hover = hover_thrust_override if hover_thrust_override is not None else liftoff
     if hover is None:
         hover = 0.30
         print("  WARNING: no liftoff detected up to 0.60; using fallback hover=0.30")
-    else:
-        print(f"  liftoff at thrust≈{liftoff:.2f}; using hover={hover:.2f} for later sections")
+    elif hover_thrust_override is None:
+        print(f"  liftoff at thrust~={liftoff:.2f}; using hover={hover:.2f} "
+              "for later sections")
 
     # -- 3. attitude-hold dwell ------------------------------------------------
     print(f"\n-- [3/7] attitude-hold dwell: takeoff, then zero rates at "
@@ -438,10 +498,13 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     for name, (rr, pr, yr) in axes:
         _reset_and_settle(bridge)
         _takeoff(bridge, hover)
+        ms0 = bridge.latest().race_status.sim_boot_time_ms
         r = _stream_sample(
             bridge,
             lambda rr=rr, pr=pr, yr=yr: bridge.send_rates(rr, pr, yr, hover), 2.0)
-        print(f"  {name:5s}: commanded 0.5 rad/s -> mean gyro={_fmt_vec(r['gyro'], 3)}")
+        ms1 = bridge.latest().race_status.sim_boot_time_ms
+        print(f"  {name:5s}: commanded 0.5 rad/s -> mean gyro={_fmt_vec(r['gyro'], 3)}  "
+              f"mean accel={_fmt_vec(r['accel'])}  sim_ms={ms0}->{ms1}")
 
     # -- 5. rad/s extension bit A/B --------------------------------------------
     print("\n-- [5/7] bit-16 A/B: yaw 0.5 rad/s with type_mask 144 (set) vs 128 (clear)")
@@ -471,12 +534,12 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     r = _stream_sample(
         bridge, lambda c=collective: bridge.send_motors(c, c, c, c), 2.0)
     s = bridge.latest()
-    z = s.position_ned[2] if s.position_ned is not None else float("nan")
-    print(f"  z={z:.2f}  mean accel={_fmt_vec(r['accel'])} "
+    z, _ = _pose_z(s)
+    print(f"  z={z:.2f}  |accel|={_accel_mag(r):5.2f}  mean accel={_fmt_vec(r['accel'])} "
           f"motor_rpms={_fmt_vec(s.motor_rpms)}")
     hi, lo = min(collective + 0.05, 1.0), max(collective - 0.05, 0.0)
     print(f"  differential pair FL/FR={hi:.2f} BL/BR={lo:.2f} for 1 s")
-    print("  (first run observed pitch rate ≈ -3.2 rad/s with the front pair high —")
+    print("  (first run observed pitch rate ~= -3.2 rad/s with the front pair high --")
     print("   record the sign; it tells us the true actuator ordering)")
     r = _stream_sample(bridge, lambda: bridge.send_motors(hi, hi, lo, lo), 1.0)
     print(f"  mean gyro={_fmt_vec(r['gyro'], 3)}  mean accel={_fmt_vec(r['accel'])}")
@@ -491,7 +554,7 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     _reset_and_settle(bridge)
     print("  position setpoint: 3 m nose-forward at 1.5 m altitude for 4 s ...")
     s = bridge.latest()
-    if s.position_ned is not None and s.attitude_rpy is not None:
+    if not _IGNORE_POSE and s.position_ned is not None and s.attitude_rpy is not None:
         yaw = s.attitude_rpy[2]
         tx = s.position_ned[0] + 3.0 * math.cos(yaw)
         ty = s.position_ned[1] + 3.0 * math.sin(yaw)
@@ -504,6 +567,10 @@ def control_check(bridge: MAVLinkBridge, collisions: _CollisionLog,
     # Leave the sim in a clean state.
     _reset_and_settle(bridge)
 
+    stack.close()
+    if counter is not None:
+        print()
+        _print_camera(counter)
     print()
     collisions.report(bridge)
     print("=== CONTROL CHECK done ===")
@@ -612,12 +679,10 @@ def thrust_check(bridge: MAVLinkBridge) -> None:
         thrust = 0.10 + 0.05 * i
         r = _stream_sample(bridge, lambda t=thrust: bridge.send_rates(0.0, 0.0, 0.0, t), 2.0)
         s = bridge.latest()
-        z = s.position_ned[2] if s.position_ned is not None else float("nan")
-        vz = s.velocity_ned[2] if s.velocity_ned is not None else float("nan")
-        a = r["accel"]
-        amag = math.sqrt(sum(c * c for c in a)) if a is not None else float("nan")
+        z, vz = _pose_z(s)
+        amag = _accel_mag(r)
         line = f"  thrust={thrust:.2f}  z={z:7.2f}  vz={vz:6.2f}  |accel|={amag:5.2f}"
-        if z < -0.3 and math.isfinite(amag) and amag > 1.0:
+        if _airborne(z, amag, g) and math.isfinite(amag) and amag > 1.0:
             liftoff = liftoff if liftoff is not None else thrust
             estimates.append((thrust, thrust * g / amag))
             line += f"  -> hover ~= {estimates[-1][1]:.3f}"
@@ -638,10 +703,8 @@ def thrust_check(bridge: MAVLinkBridge) -> None:
           "(airborne |accel| should read ~9.81; the pad tilt is held, so expect "
           "a slow -x drift)")
     r = _stream_sample(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover), 4.0)
-    a = r["accel"]
-    amag = math.sqrt(sum(c * c for c in a)) if a is not None else float("nan")
-    s = bridge.latest()
-    vz = s.velocity_ned[2] if s.velocity_ned is not None else float("nan")
+    amag = _accel_mag(r)
+    _, vz = _pose_z(bridge.latest())
     print(f"  dwell: |accel|={amag:5.2f} (target 9.81)  vz={vz:6.2f}  "
           f"gyro_peak={r['gyro_peak']:.3f}")
     if math.isfinite(amag) and amag > 1.0:
@@ -652,6 +715,47 @@ def thrust_check(bridge: MAVLinkBridge) -> None:
     print("=== THRUST CHECK done ===")
 
 
+def corpus_flight(bridge: MAVLinkBridge, cfg: Config, save_dir: Path,
+                  hover: float) -> None:
+    """Open-loop flight that captures a varied frame corpus (VQ2 Phase 0).
+
+    Reset -> countdown-safe wait -> takeoff -> short hover -> slow ~360 deg yaw
+    scan (gates at every bearing) -> gentle forward pulse + cruise (approach /
+    motion-blur views) -> reset. Every unique frame is saved. No feedback is
+    used, so the pad-tilt drift is uncorrected — drift and even an end-of-run
+    crash are acceptable in Training; the closing reset cleans up. Phase
+    markers print sim_boot_time_ms so frames (named with sim_time_ns) can be
+    binned by flight phase offline.
+    """
+    print(f"=== CORPUS FLIGHT (open-loop, hover={hover:.3f}) ===")
+    counter = _FrameCounter(save_dir=save_dir, save_period_s=0.0)
+    bridge.arm()
+    _wait_race_active(bridge)
+
+    def ms() -> int:
+        return bridge.latest().race_status.sim_boot_time_ms
+
+    with VisionBridge(counter.on_frame, host=cfg.vision.host, port=cfg.vision.port):
+        _reset_and_settle(bridge)
+        print(f"  [phase] takeoff            sim_ms={ms()}")
+        _takeoff(bridge, hover, seconds=2.0)
+        print(f"  [phase] hover              sim_ms={ms()}")
+        _stream(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover), 1.5)
+        print(f"  [phase] yaw scan start     sim_ms={ms()}")
+        _stream(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.5, hover), 14.0)
+        print(f"  [phase] forward pulse      sim_ms={ms()}")
+        _stream(bridge, lambda: bridge.send_rates(0.0, 0.4, 0.0, hover), 0.6)
+        print(f"  [phase] forward cruise     sim_ms={ms()}")
+        _stream(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover), 3.0)
+        print(f"  [phase] counter pulse      sim_ms={ms()}")
+        _stream(bridge, lambda: bridge.send_rates(0.0, -0.4, 0.0, hover), 0.6)
+        _stream(bridge, lambda: bridge.send_rates(0.0, 0.0, 0.0, hover), 1.5)
+        print(f"  [phase] done               sim_ms={ms()}")
+        _reset_and_settle(bridge)
+    _print_camera(counter)
+    print("=== CORPUS FLIGHT done ===")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="AIGP sim ground-truth probe (VQ1 Phase 0)")
     parser.add_argument("--config", type=Path, default=Path("config/default.toml"))
@@ -660,7 +764,8 @@ def main() -> int:
     parser.add_argument("--duration", type=float, default=30.0,
                         help="observe duration in seconds")
     parser.add_argument("--save-frames", type=Path, default=None, metavar="DIR",
-                        help="observe mode: save de-duplicated frames (~2/s) to DIR")
+                        help="observe: save de-duplicated frames (~2/s) to DIR; "
+                             "control-check/corpus-flight: save every unique frame")
     parser.add_argument("--control-check", action="store_true",
                         help="arm and characterise control authority (see module docstring)")
     parser.add_argument("--advance-check", action="store_true",
@@ -669,9 +774,26 @@ def main() -> int:
                         help="send MAVLINK_CMD_SIM_RESET and report its observed effect")
     parser.add_argument("--thrust-check", action="store_true",
                         help="focused hover-thrust bracket (sweep 0.10-0.95 + dwell)")
+    parser.add_argument("--corpus-flight", action="store_true",
+                        help="open-loop takeoff + yaw scan + forward pulse, saving every "
+                             "unique frame to --save-frames DIR")
     parser.add_argument("--hover-thrust", type=float, default=None,
-                        help="control-check: skip trusting the sweep and use this value")
+                        help="control-check: skip the sweep and use this value; "
+                             "corpus-flight: hover constant (default 0.266, the VQ1 "
+                             "measured value)")
+    parser.add_argument("--ignore-pose", action="store_true",
+                        help="pretend ATTITUDE/LOCAL_POSITION_NED are absent, to test "
+                             "the VQ2 fallback paths against fake_sim")
     args = parser.parse_args()
+
+    if args.ignore_pose:
+        global _IGNORE_POSE
+        _IGNORE_POSE = True
+
+    # A cp1252 console (or pipe) dies on any stray non-ASCII in probe output —
+    # observed killing a control-check mid-session. Degrade instead of crashing.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
 
     # The bridge logs collisions and track data at INFO; without this they are silent.
     logging.basicConfig(level=logging.INFO,
@@ -692,9 +814,18 @@ def main() -> int:
         collisions.bridge = bridge
         time.sleep(2.0)  # let some telemetry land before reporting
         if args.control_check:
-            control_check(bridge, collisions, hover_thrust_override=args.hover_thrust)
+            control_check(bridge, collisions, cfg,
+                          hover_thrust_override=args.hover_thrust,
+                          save_dir=args.save_frames)
         elif args.thrust_check:
             thrust_check(bridge)
+        elif args.corpus_flight:
+            if args.save_frames is None:
+                print("--corpus-flight requires --save-frames DIR")
+                return 2
+            corpus_flight(bridge, cfg, args.save_frames,
+                          hover=args.hover_thrust if args.hover_thrust is not None
+                          else 0.266)
         elif args.advance_check:
             advance_check(bridge, collisions)
         elif args.reset_check:
