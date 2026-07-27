@@ -1,0 +1,172 @@
+# Sim Findings — `AIGP_3391` (VQ2 Phase 0)
+
+Measured ground truth from the live VQ2 simulator, captured with `tools/probe.py`
+on **2026-07-27** in one session (five probe runs, in order: `--duration 60
+--save-frames`, `--reset-check`, `--thrust-check`, `--control-check
+--hover-thrust 0.266 --save-frames`, `--corpus-flight`). Every later phase of
+`docs/plan2.md` depends on these facts. Facts here came out of probe output or
+frame analysis of the captured corpus; anything still unmeasured is marked
+**OPEN**.
+
+Session context: mid-session connect first (hence 0 gates in §2 step 1 — that
+part is expected), then resets. All runs were in the default sim state; no
+Training/Competitive UI selection was exercised (see §8).
+
+---
+
+## 1. Telemetry budget — the removal is REAL this time
+
+60 s observe (`runs` connect ~09:00 sim uptime; steady state):
+
+| Message | Rate | Notes |
+|---|---|---|
+| `ATTITUDE` | **ABSENT** | present at ~115 Hz on 3390 |
+| `LOCAL_POSITION_NED` | **ABSENT** | present at ~94 Hz on 3390 |
+| `ODOMETRY` | **ABSENT** | present at ~73 Hz on 3390 |
+| `HIGHRES_IMU` | ~83–87 Hz | only inertial source now; rest gyro exactly 0.000 |
+| `ACTUATOR_OUTPUT_STATUS` | ~93.5 Hz | command echo (idle rpm 0.05) |
+| `ENCAPSULATED_DATA` (race status 0x01) | ~4.0 Hz | struct unchanged, fields live |
+| `HEARTBEAT` | ~9.9 Hz | armed reflected as before |
+| `TIMESYNC` | ~9.1 Hz | |
+| `DATA_TRANSMISSION_HANDSHAKE` | **ABSENT** | see §2 |
+| `COLLISION` | event | threat-1 scrape spam confirmed alive (§6) |
+
+Unlike 3390 (where the same "telemetry disabled" announcement was false), the
+pose streams are **really gone**. `PoseTelemetryEstimator` has nothing to read:
+the vision-inertial branch of plan2 §1–2 is **confirmed as the architecture**.
+
+## 2. Track data — GONE ENTIRELY (the map-survives branch is DEAD)
+
+`--reset-check`: reset accepted, auto-arm + countdown restart observed
+(`race_start_boot_time_ms` → fresh value ~3.3 s out, `active_gate_index` 0,
+`is_active` true). But over the 10 s post-reset window — where 3390 delivered
+the full 6-gate map every time — **zero track data arrived**. No
+`DATA_TRANSMISSION_HANDSHAKE` appeared in any run of the session (nor in the
+60 s observe), and the track header stayed at 0 gates after every one of the
+~15 resets across the session. This is not "poses nulled": the transmission
+itself no longer happens.
+
+Consequences:
+- **`WaypointPlanner` is dead** as primary navigation (plan2 §2 disposition
+  table applies: delete after Phase 0, fold `real.toml` constants forward).
+- Gate **dimensions** can no longer be read from the track struct. VQ1's
+  measured 2.72 × 2.72 outer (1.5 inner per spec) is the working assumption;
+  the gates *look* identical (glowing square frame). **OPEN:** verify the
+  absolute scale early in Phase 3/4 (e.g. IMU-integrated translation between
+  two sightings, or apparent-size change over a short dead-reckoned approach).
+- **OPEN:** whether a *UI-started* Training/Competitive flight transmits track
+  data (this session only used MAVLink resets). Watch for it the first time
+  the UI flow is exercised.
+
+## 3. Control authority — send path intact, left-handed conventions PERSIST
+
+All measured with `--control-check --hover-thrust 0.266` plus frame analysis
+of the pulse corpus (`runs/corpus_3391_pulses`, 2333 frames spanning every
+experiment; episode boundaries recovered by pad-view segmentation).
+
+- **Bit-16 rad/s extension unchanged:** type_mask 144 → commanded 0.5 rad/s
+  reads 0.443 on the gyro; mask 128 (legacy) → −1.139; legacy/rads ratio
+  **−2.572** — byte-for-byte the 3390 behaviour. `send_rates` remains the
+  flight interface.
+- **Command→gyro gains (in the commanded frame):** roll **1.000**, pitch
+  **0.998**, yaw **0.886**. Command and gyro agree in sign with each other on
+  all axes — exactly as on 3390, where both were negated against true motion.
+- **The left-handed negation is still there, on all three axes** (this is the
+  trap that caused two VQ1 runaways; now confirmed by camera, the only
+  absolute reference left):
+  - **Yaw:** +0.5 rad/s commanded → scene pans so pillars march *right* through
+    the image → camera yawed *left* → true yaw negative.
+  - **Pitch:** +0.5 rad/s commanded → camera sweeps *down* to stare at the
+    hangar floor → true nose-down → negative.
+  - **Roll:** +0.5 rad/s commanded → world rotates *clockwise* in the image
+    (floor bottom → left edge) → true roll left → negative.
+  - Therefore `[control].rate_signs = [-1,-1,-1]` and
+    `[estimation].gyro_signs = [-1,-1,-1]` **carry over from `real.toml`
+    unchanged**. `quat_signs` is moot (no `ODOMETRY`).
+- **Motors:** `send_motors` v4 arg order still correct (RPM echo matches);
+  collective 0.32 lifts (|a| 12.09); front-pair-high differential → pitch gyro
+  **−2.93 rad/s** (same sign/magnitude class as 3390's −3.2).
+- **Velocity setpoints:** not re-characterised beyond a 2 s nose-forward probe
+  (no position telemetry left to quantify the runaway). Standing VQ1 rule
+  stays: **never fly them**.
+
+## 4. Hover thrust ≈ 0.266 (unchanged from VQ1)
+
+`--thrust-check` from rest (no position stream — airborne judged from |accel|
+departing 1 g, the fallback validated against fake_sim):
+
+- 0.10/0.15 pinned (|a| 9.81/9.80) → **0.20 read |a| 11.26** — a pad-edge
+  slide/terrain-contact transient, the same artefact VQ1 Session 3b documented
+  (sub-hover thrust slides the tilted drone off the ~19 m-elevated pad); not a
+  liftoff → 0.25 pinned again (9.81) → **0.30 airborne, |a| 11.44 → hover
+  0.257** → dwell at 0.257 read |a| 9.29 (still climbing, vertical drag)
+  → refined **0.272**.
+- Bracket **0.257–0.272**, consistent with VQ1's settled-hold **0.266**, which
+  stays the working constant. Re-refine in the first closed-loop settled hover.
+- Pad geometry/attitude unchanged: rest accel **(−3.00, −0.00, −9.34)**,
+  |a| = 9.81 at the familiar **17.8° tilt**; auto-arm on; idle rpm 0.05;
+  countdown ~3.3 s after reset; false-start hold logic behaved as on 3390.
+
+## 5. Camera — unchanged transport, NEW environment
+
+- 640×360 BGR, **~30 Hz unique, every frame transmitted twice** (~60 Hz
+  decodes), sequential `frame_id`s, same JPEG chunking. De-dup by `frame_id`
+  still mandatory.
+- **The VQ2 course is an indoor hangar/warehouse**: dark scene, numbered
+  "Station NN" pillars (numbers observed up to 28), overhead truss + glowing
+  ceiling grid, parked fighter jets on the floor (obstacles!), yellow floor
+  markings and painted aircraft outlines.
+- **Gates are glowing red/orange square frames** (gate 0 carries an "AI-GP"
+  banner); the **blue course ribbon survives from VQ1** and weaves between
+  pillars at low altitude past multiple small red gates. High-contrast glow on
+  dark background — favourable for classical CV — but there is red clutter to
+  reject: red "E"-shaped signage next to gate 0, small red station markers,
+  pink spheres flanking the pad view.
+- The overhead pitch-pulse frames give a partial course overview: several red
+  gates visible along one aisle. **OPEN:** total gate count and course length
+  (count from the first flight's `active_gate_index`, or the UI).
+
+## 6. Collisions
+
+Threat-1 scrape spam is alive (229 events logged across the control-check's
+ground episodes, id 1002 = environment, impulses 0.002–0.35 kg·m/s). Same
+semantics as VQ1 assumed: threat-1 = contact noise, not terminal.
+
+## 7. Frame corpus (Phase 3 input) — CAPTURED
+
+| Location | Content |
+|---|---|
+| `runs/corpus_3391_pad/` | 117 static pad frames: gate 0 centred, ribbon, signage clutter |
+| `runs/corpus_3391_pulses/` | 2333 frames through every control experiment: rotation sweeps, floor overviews, motion blur |
+| `runs/corpus_3391_flight/` | 906 frames: takeoff, ~360° yaw scan (gates/pillars at every bearing), forward translation |
+
+Filenames carry `frame_id` + epoch-ns timestamps; the corpus-flight console
+output maps phases to `sim_boot_time_ms`.
+
+## 8. OPEN items (need the sim UI / organisers — not measurable over MAVLink)
+
+1. How a **Training** vs **Competitive** flight is started; whether resets are
+   available in each; any visible attempt limit; run cap; leaderboard display.
+2. Whether a UI-started flight transmits track data (§2).
+3. Total gate count / course length (§5) — falls out of the first full flight
+   if not shown in the UI.
+4. Absolute gate size (§2) — assumed 2.72 m outer / 1.5 m inner until the
+   Phase 3/4 scale check.
+5. Updated technical spec — still unpublished; plan2's resolution table stands.
+
+## VQ1 → VQ2 delta (summary)
+
+| Fact | 3390 (VQ1) | 3391 (VQ2) |
+|---|---|---|
+| ATTITUDE / LOCAL_POSITION_NED / ODOMETRY | present (115/94/73 Hz) | **gone** |
+| Track data at start/reset | full 6-gate map, real poses, w=h=2.72 | **never transmitted** |
+| HIGHRES_IMU | ~47–101 Hz (varied by build) | ~83–87 Hz |
+| Camera | 640×360, 30 Hz unique ×2 | unchanged |
+| Environment | outdoor canyon, high-contrast | **indoor hangar, dark, cluttered** |
+| Gate visual | glowing frame | glowing red frame + "AI-GP" banner, ribbon kept |
+| Hover thrust | 0.266 (settled) | **0.257–0.272 → keep 0.266** |
+| Rate interface | bit-16 rad/s, gains 1/1/0.886, legacy −2.572 | **identical** |
+| Left-handed negation (rate + gyro) | all axes | **all axes (camera-confirmed)** |
+| Pad | 17.8° tilt, ~19 m above terrain, auto-arm, ~3.3 s countdown | unchanged (accel identical) |
+| Race status struct | `<BQqqIq>` @ 4 Hz | unchanged, fields live |
+| Collisions | threat-1 scrape spam | unchanged |
