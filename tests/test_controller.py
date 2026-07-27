@@ -1,11 +1,12 @@
-"""CascadeRateController (VQ1 Phase 3) — unit laws + closed-loop flight on fake_sim.
+"""CascadeRateController — unit laws + closed-loop flight on the fake_sim v3 mirror.
 
 Unit tests exercise the cascade's laws with no network: tilt direction across yaws
 (including the spawn's yaw ~ -pi), velocity/tilt/thrust saturation, anti-windup,
 yaw-wrap correctness, and the stale-estimate command-loss behaviour. The closed-loop
-test flies the Phase 3 gate manoeuvre against fake_sim v2: takeoff from the tilted
-pad, climb to 2 m, translate 10 m along the nose, stop, and hold 10 s with bounded
-drift and no ground contact.
+test flies against the left-handed 3391 mirror with the live sign map and a
+truth-channel (perfect) estimator: takeoff from the tilted pad, climb to 2 m,
+translate 10 m along the nose, stop, and hold 10 s with bounded drift and no
+ground contact.
 """
 
 from __future__ import annotations
@@ -21,26 +22,38 @@ from aigp.planning import Setpoint
 from aigp.state.vehicle_state import quat_to_rpy
 from test_fake_sim_dynamics import _wait_start, bridge_and_sim  # noqa: F401 (fixture)
 
-HOVER = 0.25
+HOVER = 0.266
 G = 9.81
 
+# fake_sim v3 mirrors the live left-handed rate interface, so the controller
+# must fly it with the same sign map the real sim needs (config/default.toml).
+LIVE_CONTROL = {"rate_signs": [-1.0, -1.0, -1.0], "hover_thrust": HOVER}
 
-class _FakeSimTelemetryEstimator:
-    """Test-local stand-in for the deleted VQ1 PoseTelemetryEstimator.
 
-    fake_sim still emits the VQ1 pose streams (its Phase 1 re-mirror to the 3391
-    budget is pending), and the closed-loop controller gate needs a position
-    ground truth from somewhere. Identity conventions, matching fake_sim.
+class _TruthEstimator:
+    """Perfect-state estimator over fake_sim's truth side channel.
+
+    The mirrored telemetry budget has no pose streams (like the real 3391), so
+    the closed-loop controller gate reads ground truth instead — equivalent to
+    assuming a perfect Phase 4 estimator. The truth quat/rates are in the TRUE
+    frame, which is exactly what the estimator contract promises the controller.
     """
 
+    def __init__(self, truth) -> None:
+        self._truth = truth
+
     def update(self, vehicle_state, detections) -> StateEstimate:
-        q = vehicle_state.odom_orientation or (1.0, 0.0, 0.0, 0.0)
+        s = self._truth.state()
+        if s is None:
+            return StateEstimate(position=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0),
+                                 attitude_rpy=(0.0, 0.0, 0.0), stale=True)
+        q = tuple(s["quat"])
         return StateEstimate(
-            position=vehicle_state.position_ned or (0.0, 0.0, 0.0),
-            velocity=vehicle_state.velocity_ned or (0.0, 0.0, 0.0),
+            position=tuple(s["pos"]),
+            velocity=tuple(s["vel"]),
             attitude_rpy=quat_to_rpy(q),
             attitude_quat=q,
-            angular_velocity=vehicle_state.imu_gyro or (0.0, 0.0, 0.0),
+            angular_velocity=tuple(s["rates"]),
         )
 
 
@@ -212,7 +225,7 @@ def test_stale_estimate_commands_zero_rates_at_hover_thrust():
 
 def test_empty_config_section_works():
     ctl = CascadeRateController({})
-    assert ctl.hover_thrust == 0.25
+    assert ctl.hover_thrust == 0.266
     ctl2 = CascadeRateController(None)
     assert ctl2.max_speed == 3.0
 
@@ -274,14 +287,15 @@ def _speed(e: StateEstimate) -> float:
 
 
 def test_takeoff_translate_stop_hold(bridge_and_sim):  # noqa: F811
-    """Phase 3 offline gate: from the tilted spawn — take off, level, climb to 2 m,
-    translate 10 m along the nose (-x at spawn), stop within 0.5 m, hold 10 s with
-    < 0.5 m drift and small velocity, no ground contact after liftoff."""
-    bridge, collisions = bridge_and_sim
+    """Closed-loop controller gate: from the tilted spawn — take off, level,
+    climb to 2 m, translate 10 m along the nose (-x at spawn), stop within
+    0.5 m, hold 10 s with < 0.5 m drift and small velocity — against the
+    left-handed 3391 mirror, flying with the live sign map."""
+    bridge, collisions, truth = bridge_and_sim
     _wait_start(bridge)
 
-    ctl = CascadeRateController({})
-    est = _FakeSimTelemetryEstimator()
+    ctl = CascadeRateController(LIVE_CONTROL)
+    est = _TruthEstimator(truth)
     yaw0 = -math.pi
 
     # Takeoff + climb to 2 m over the pad. The controller must level the 17.8 deg
@@ -326,5 +340,5 @@ def test_takeoff_translate_stop_hold(bridge_and_sim):  # noqa: F811
         f"ground contact after takeoff: {len(collisions) - scrapes_after_takeoff} scrapes"
     )
 
-    snap = bridge.latest()
-    assert snap.position_ned[2] < -1.0, f"ended on the ground: {snap.position_ned}"
+    final = truth.wait_state()
+    assert final["pos"][2] < -1.0, f"ended on the ground: {final['pos']}"

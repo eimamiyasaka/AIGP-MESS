@@ -18,25 +18,24 @@ host = "0.0.0.0"
 port = 5600
 
 [fake_sim]
-# Mirrors the measured AIGP_VQ1_3390 (docs/sim_findings.md): full pose telemetry
-# at the observed rates, rate/thrust rigid-body dynamics with no velocity damping,
-# the real 6-gate map at race start / reset, countdown + false-start DSQ.
+# Mirrors the measured AIGP_3391 (docs/sim_findings2.md): only the surviving
+# telemetry budget (no pose streams, NO track data), left-handed rate/gyro
+# export conventions, measured hover thrust, projective synthetic camera, and
+# a ground-truth UDP side channel for offline tests (never read it in flight
+# code — fair play).
 udp_url = "udpout:127.0.0.1:14550"
 system_id = 1
 component_id = 1
-# Emit rates (Hz), as measured on 3390.
+# Emit rates (Hz), as measured on 3391.
 heartbeat_hz = 10
 timesync_hz = 9
-attitude_hz = 115
-local_position_hz = 94
-odometry_hz = 73
-imu_hz = 95
+imu_hz = 85
 actuator_status_hz = 94
 race_status_hz = 4
 collision_hz = 90
 physics_hz = 120
-# Dynamics constants. hover_thrust is only known to be < 0.30 on the real sim.
-hover_thrust = 0.25
+# Dynamics constants (measured).
+hover_thrust = 0.266
 rate_tau_s = 0.05
 yaw_rate_gain = 0.886
 legacy_rate_scale = -2.572
@@ -44,14 +43,18 @@ gravity = 9.81
 # Race protocol timing.
 race_prep_delay_s = 1.5
 countdown_s = 3.3
-# Synthetic camera: opt-in smoke-test substrate (the real sim's camera is the
-# perception target). Enable with `--camera` or camera_enabled = true.
+# Synthetic camera: projective render of the course through the spec intrinsics
+# (each frame sent twice, like the real stream). Enable with `--camera` or
+# camera_enabled = true.
 camera_enabled = false
 camera_host = "127.0.0.1"
 camera_port = 5600
 camera_hz = 30
 camera_width = 640
 camera_height = 360
+# Ground-truth side channel (tests/dev only).
+truth_port = 5601
+truth_hz = 60
 
 [logging]
 level = "INFO"

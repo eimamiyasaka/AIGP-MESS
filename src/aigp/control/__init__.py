@@ -120,8 +120,8 @@ class CascadeRateController:
     def __init__(self, config: dict | None = None) -> None:
         cfg = dict(config or {})
         # Hover/feed-forward thrust: real value only known to be < 0.30; default
-        # matches fake_sim's hover_thrust so offline flight is neutral.
-        self.hover_thrust = float(cfg.get("hover_thrust", 0.25))
+        # matches the measured live/fake_sim hover so offline flight is neutral.
+        self.hover_thrust = float(cfg.get("hover_thrust", 0.266))
         self.gravity = float(cfg.get("gravity", 9.81))
         self.pos_p = float(cfg.get("pos_p", 1.0))            # 1/s
         self.max_speed = float(cfg.get("max_speed", 3.0))    # m/s cruise cap

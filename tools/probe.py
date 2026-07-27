@@ -245,9 +245,10 @@ def _print_rates(bridge: MAVLinkBridge) -> None:
         print("    (no messages received yet)")
     present = [s for s in _DISABLED_STREAMS if s in counts]
     if present:
-        print(f"  pose telemetry arriving (absent on 3379, observed back on 3390): {present}")
+        print(f"  pose telemetry arriving (present on 3390, GONE on 3391): {present}")
     else:
-        print(f"  pose telemetry absent (as on 3379): {', '.join(_DISABLED_STREAMS)}")
+        print(f"  pose telemetry absent (as measured on 3391): "
+              f"{', '.join(_DISABLED_STREAMS)}")
 
 
 def _print_gates(state: VehicleState) -> None:
@@ -640,7 +641,7 @@ def reset_check(bridge: MAVLinkBridge) -> None:
     print(f"    race_finish_time_ns:     {b.race_finish_time_ns} -> {a.race_finish_time_ns}")
     print(f"    armed:                   {before.armed} -> {after.armed} "
           f"(if True -> False, re-arm is required after a reset)")
-    print("  track data after reset (3390 retransmits it on race start):")
+    print("  track data after reset (3390 retransmitted it; 3391 sends NONE):")
     _print_gates(after)
     print("  (whether the drone visibly re-spawned must be judged from the sim window)")
     print("=== RESET CHECK done ===")
