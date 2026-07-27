@@ -12,13 +12,19 @@ superseded by live measurement of 3390** (Sessions 1–2b, 2026-07-25, recorded 
 `sim_findings.md`): the pose telemetry is back, the gate map is real, and the control
 interface is precisely characterised. This plan is built only on measured facts.
 
-> **Progress (2026-07-26):** Phases 1, 2 and 4 are **done**; Phases 3 and 5 have
-> their **offline gates met** (dated status blocks below). **Next: the user-run
-> real-sim sessions** — first `tools/flight_check.py` (closes Phase 0/3: hover
-> thrust bracket + §4 advance condition; update `[control].hover_thrust` if it
-> differs from 0.25), then the VQ1 attempt itself: `uv run python
-> tools/run_vq1.py` — one command, under 8 minutes, zero input (Phase 5's real
-> gate). Phase 6 (repeatability) follows.
+> **Progress (2026-07-27): 🏁 VQ1 COMPLETE — Phases 0–5 done.** The first full
+> real-sim run finished the course in **71.8 s**, all 6 gates,
+> `stop_reason="race_finished"`, one command, zero input
+> (`runs/20260727T130252Z`; see the Phase 5 status block). Getting there took
+> three live sessions that overturned three "measured" facts: the sim exports
+> **left-handed attitude/rate conventions** (the cause of two violent
+> runaways), hover thrust is **0.266** (not the recorded <0.30, nor the 0.40 a
+> drag-contaminated sweep suggested), and the pad sits ~19 m above nearby
+> terrain. Live runs use `config/real.toml` (convention maps + measured hover);
+> `default.toml`/fake_sim still mirror the *old* build. **Next: Phase 6
+> repeatability** (≥ 5 consecutive clean runs, no code changes between them),
+> then fold the measured constants back into fake_sim and retire
+> `config/real.toml`.
 
 ---
 
@@ -373,6 +379,19 @@ paths (time cap, link loss, false-start guard holds until start time).
 **Gate (THE VQ1 GOAL):** one command against the real sim → all 6 gates,
 `is_finished`, `stop_reason == "race_finished"`, no human input, under 8 minutes.
 
+> **Status (2026-07-27): ✅ MET — VQ1 IS COMPLETE.** `uv run python
+> tools/run_vq1.py --config config/real.toml` → `runs/20260727T130252Z`:
+> `stop_reason="race_finished"`, `gates_passed=6/6`, `finished=true`,
+> **race time 71.8 s** (cap 480 s), zero human input after launch, zero
+> collisions, no retries (`planner_phase="done"`, no abort). Gate passes at
+> 13.7 / 23.9 / 36.0 / 51.3 / 61.6 / 71.8 s; every plane crossed
+> perpendicular at the 1.5 m/s gate speed, cruise peaked at 3.03 m/s against
+> the 3.0 cap. The run also closed the §4 unknowns (see `sim_findings.md`):
+> the index advances on **plane crossing** (fake_sim's assumption confirmed),
+> `last_gate_race_time` is **nanoseconds** since race start and updates every
+> pass, index order is fly order, and the race ends exactly on the final gate
+> crossing (`race_finish_time_ns` == last `last_gate_race_time`).
+
 ---
 
 ## Phase 6 — Repeatability
@@ -419,7 +438,7 @@ measures everything this plan depends on in one session.
 | 2 | ✅ `PoseTelemetryEstimator` (2026-07-26) | Correct pose from live sources; quat edge cases tested |
 | 3 | ✅ `CascadeRateController` (real-sim gate met 2026-07-27) | Real sim: takeoff → translate → stop → 10 s hold (err mean 0.124 m, drift 0.157 m) |
 | 4 | ✅ `WaypointPlanner` + retry (2026-07-26) | All 6 gates + injected miss recovered on `fake_sim` v2 |
-| 5 | 🟡 `VQ1Mission` + `tools/run_vq1.py` (2026-07-26, offline gate met) | **Real sim: full course, `is_finished`, no input** (user-run) |
+| 5 | ✅ `VQ1Mission` + `tools/run_vq1.py` (**real-sim gate met 2026-07-27**) | Real sim: 6/6 gates, `race_finished`, 71.8 s, no input |
 | 6 | Tuning & repeatability | **≥ 5 consecutive clean completions** |
 
 Each phase ends green only when its tests pass, `uv run python -m pytest` is fully

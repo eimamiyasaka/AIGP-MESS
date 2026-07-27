@@ -11,17 +11,26 @@ fly the six measured gate centres as waypoints, closing position/velocity loops 
 thrust through `SET_ATTITUDE_TARGET` (the sim's only working control interface). The
 camera is demoted to an optional cross-check for VQ1.
 
-## Status — plan v3 (`docs/plan.md`, 2026-07-26)
+## Status — plan v3 (`docs/plan.md`, 2026-07-27)
+
+🏁 **VQ1 is complete.** One command, zero human input, all 6 gates in **71.8 s**
+(cap 480 s), zero collisions — `runs/20260727T130252Z`, `stop_reason =
+"race_finished"`.
 
 | Phase | Deliverable | Status |
 |---|---|---|
-| 0 | Probe answers (hover thrust, gate-advance condition) | 🟡 pending the first real-sim flight session |
-| 1 | `fake_sim` v2 — measured-3390 mirror | ✅ done |
+| 0 | Probe answers (hover thrust, gate-advance condition) | ✅ hover 0.266, plane-crossing advance; gate-clip behaviour still unobserved |
+| 1 | `fake_sim` v2 — measured-3390 mirror | ✅ done (mirrors the *pre-2026-07-27* build; re-mirror pending) |
 | 2 | `PoseTelemetryEstimator` — live pose/velocity/attitude | ✅ done |
-| 3 | `CascadeRateController` — pos/vel → tilt+thrust → rates | 🟡 offline gate met; real-sim `flight_check.py` session pending |
+| 3 | `CascadeRateController` — pos/vel → tilt+thrust → rates | ✅ real-sim gate met (hold error 0.124 m, drift 0.157 m) |
 | 4 | `WaypointPlanner` — gate sequencing + retry-on-miss | ✅ done |
-| 5 | `VQ1Mission` + `tools/run_vq1.py` — **the VQ1 deliverable** | 🟡 offline gate met; real-sim run pending |
-| 6 | Repeatability (≥ 5 consecutive clean runs) | ⬜ |
+| 5 | `VQ1Mission` + `tools/run_vq1.py` — **the VQ1 deliverable** | ✅ **real-sim gate met** |
+| 6 | Repeatability (≥ 5 consecutive clean runs) | ⬜ next |
+
+**Live runs use `config/real.toml`**, which carries the measured hover constant
+and the attitude/rate convention maps for the current sim build (it exports
+left-handed attitude); `config/default.toml` and `fake_sim` still mirror the
+older build, so the offline suite stays self-consistent.
 
 Key documents: `docs/plan.md` (the plan and phase gates), `docs/sim_findings.md`
 (measured sim ground truth — the facts everything is built on), `CLAUDE.md`
@@ -48,10 +57,14 @@ uv run python tools/fake_sim.py
 # wait for start, take off, translate 10 m, hold 10 s, print stats, reset
 uv run python tools/flight_check.py
 
-# THE VQ1 RUN (terminal 2) — one command, zero input after launch:
-# bring-up → hold until race start (false-start safe) → take off → fly all 6
-# gates with retry-on-miss → stop on finish; prints the summary, exit 0 on
-# stop_reason == "race_finished"
+# THE VQ1 RUN — one command, zero input after launch. Against the REAL sim be
+# in the VQ session and use config/real.toml; the run resets the sim itself so
+# the gate map is transmitted on its own connection, holds through the
+# countdown (false-start safe), takes off, flies all 6 gates with
+# retry-on-miss, and stops on finish. Exit 0 on stop_reason "race_finished".
+uv run python tools/run_vq1.py --config config/real.toml
+
+# ...or against the offline fake_sim (terminal 2, with fake_sim in terminal 1):
 uv run python tools/run_vq1.py
 ```
 

@@ -324,14 +324,39 @@ they differ, Session 2b wins.
   printed by this probe version — the reworked check prints them; this is the single
   most valuable open question (real poses ⇒ waypoint flying is back on the table).
 
-## 4. Gate clearing & finish
+## 4. Gate clearing & finish — MEASURED (2026-07-27, Session 4: the winning VQ1 run)
 
-> TODO — paste the `active_gate_index` transitions from `--advance-check`.
+Captured from the first complete VQ1 run (`runs/20260727T130252Z`, all 6 gates,
+`race_finished` in 71.8 s). Position at each `active_gate_index` increment, with
+the drone crossing every plane perpendicular at the planner's 1.5 m/s gate speed:
 
-- Exact condition `active_gate_index` advances (plane cross / radius / direction)? `> TODO`
-- Does `last_gate_race_time` update on each pass? `> TODO`
-- Is index order the fly order? `> TODO`
-- What does the end of the race look like (`is_finished` true, `race_finish_time_ns >= 0`)? `> TODO`
+```
+idx 0->1: pos=( -23.49, -0.39, -0.60)  gate0 x= -23.30  past plane 0.19 m
+idx 1->2: pos=( -46.96, -2.47,  4.45)  gate1 x= -46.89  past plane 0.07 m
+idx 2->3: pos=( -74.73,  1.16, 13.01)  gate2 x= -74.59  past plane 0.14 m
+idx 3->4: pos=(-111.70, -5.06, 23.92)  gate3 x=-111.49  past plane 0.21 m
+idx 4->5: pos=(-135.63, -0.86, 24.81)  gate4 x=-135.49  past plane 0.14 m
+idx 5->6: pos=(-159.20, -4.35, 25.44)  gate5 x=-159.19  past plane 0.01 m
+```
+
+- **Advance condition: plane crossing — the working assumption was RIGHT.** Every
+  increment lands 0.01–0.21 m *past* the gate plane. At 1.5 m/s with race status
+  at 4 Hz the sampling granularity alone is ~0.38 m, so the observations are
+  consistent with the index flipping exactly at the plane. `fake_sim`'s
+  plane-crossing model needs no change. (A radius rule is not excluded by this
+  data — we always flew through the centre — but nothing contradicts the plane.)
+- **`last_gate_race_time` updates on every pass, in NANOSECONDS since race
+  start** (13552926063 ns at the gate-0 pass, vs 13671 ms of wall clock measured
+  from our own status stream — the 0.12 s gap is 4 Hz status latency). The field
+  is ns, not ms; do not compare it to `sim_boot_time_ms` without scaling.
+- **Index order is the fly order**: 0→1→2→3→4→5→6, strictly sequential, no skips.
+- **The finish:** after the 6th pass `is_finished` goes true and
+  `race_finish_time_ns = 71623794555` — **exactly equal to the final
+  `last_gate_race_time`**, i.e. the race ends on the last gate crossing, with no
+  separate finish line.
+- Off-axis clearance at each crossing was 0.54–0.67 m from the centre, of which
+  0.5 m is our deliberate `gate_aim_up_m`; residual tracking error was only
+  0.05–0.17 m against a 0.75 m inner half-aperture.
 
 ## 5. Collisions
 
@@ -341,8 +366,10 @@ they differ, Session 2b wins.
   **not** rewind (0 before and after), the race stayed active, and the drone kept
   flying (tumbled through it — gyro peak 14.3 rad/s). At minimum, a threat-2
   environment clip is survivable and non-terminal.
-- Gate collisions (`id=1001`) not yet observed — deliberate gate-clip test still TODO
-  (Session 4).
+- Gate collisions (`id=1001`) not yet observed — deliberate gate-clip test still TODO.
+  Note the winning VQ1 run (Session 4) logged **zero collisions of any kind** over
+  the whole 91 s: no gate clips, and no ground scrapes either, so a clean flight
+  produces a silent collision channel.
 - Whether collisions incur a score/time penalty is not observable from telemetry;
   assume unknown.
 

@@ -1,14 +1,16 @@
-# REAL-SIM configuration — use for every live-sim run until the hover constant
-# is locked in:
+# REAL-SIM configuration — use this for EVERY live-sim run:
 #     uv run python tools/flight_check.py --config config/real.toml
-#     uv run python tools/run_vq1.py --config config/real.toml
+#     uv run python tools/run_vq1.py     --config config/real.toml
 #
-# Identical to default.toml except [control].hover_thrust = 0.40, the Session-3b
-# bracket (probe --thrust-check 2026-07-27: liftoff-from-terrain ~0.30-0.35,
-# airborne |accel| ratio ~0.42; the integrator trims the residual). default.toml
-# stays at 0.25 so the offline fake_sim suite remains self-consistent. Once a
-# settled flight_check pins the exact value, propagate it into default.toml +
-# fake_sim + code defaults and DELETE this file.
+# The live sim build changed on 2026-07-27 (docs/sim_findings.md sessions 3-4).
+# This file is default.toml plus the three things that differ on the real sim:
+#   [estimation].quat_signs / gyro_signs  — it exports LEFT-HANDED attitude
+#   [control].rate_signs                  — and left-handed body rates
+#   [control].hover_thrust = 0.266        — measured, not the old <0.30 guess
+# Flying without these diverges violently (two logged runaways). default.toml
+# and fake_sim still mirror the OLDER build so the offline suite stays
+# self-consistent; when fake_sim is re-mirrored, fold these in and delete this
+# file. Verified: the winning VQ1 run (runs/20260727T130252Z, 6/6 gates, 71.8 s).
 
 [link]
 # pymavlink-style URL. "udpin" listens on the address; "udpout" pushes to it.
