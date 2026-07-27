@@ -17,6 +17,27 @@ leave guesses.**
 > Section **3 (control authority) still must be measured on 3390** — the send-path
 > fixes (motor arg order, rad/s bit 16) stand, and no valid §3 data exists yet.
 
+> **Revision note (2026-07-27, Session 3 — first real closed-loop flight).**
+> `tools/flight_check.py` with the assumed hover constant 0.25 **diverged
+> violently** (takeoff ended 98 m down / 26 m east; the drone reached 34 m/s and
+> finished ~300 m below the pad with **zero collisions** — there appears to be
+> no terrain far off the course). The controller **commanded a mean thrust of
+> 0.8448** (min 0.00 / max 1.00, saturating both ways) while failing to hold
+> altitude. This **contradicts §3's Session-2b "liftoff at the 0.30 sweep
+> step"** and instead matches Session 2's thrust-0.70 → |sf| 9.34 dwell (hover
+> ≈ 0.70–0.75). True hover is likely ~0.7–0.85; **re-measure with the new
+> `probe.py --thrust-check`** (sweep 0.10 → 0.95 from rest + airborne
+> specific-force ratio; validated to recover fake_sim's 0.250 exactly) before
+> the next flight. Secondary Session-3 facts from a 17 s at-rest pad capture
+> (`runs/20260727T103306Z`): the `ATTITUDE` euler pitch read a **stable +0.311**
+> (no flicker this time) while the `ODOMETRY` quaternion decodes to **−0.311**
+> — opposite signs; the quat agrees exactly with the IMU gravity vector
+> (−3.00, 0, −9.34), so the quat remains the stack's attitude source and the
+> euler stream stays untrusted. `HIGHRES_IMU` arrived at **~47 Hz** (was
+> 87–101). Track data confirmed absent on a mid-session connect (0
+> `DATA_TRANSMISSION_HANDSHAKE` in 17 s) — a VQ run must start from a race
+> start or reset.
+
 How this was captured:
 ```
 uv run python tools/probe.py --duration 30      # surviving rates, num_gates, race status, collisions, camera
@@ -156,6 +177,10 @@ they differ, Session 2b wins.
 - Thrust: **liftoff already at 0.30** (first sweep step — climbing ~1 m/s² at 0.30,
   z −11.8 m by 0.35). True hover is **below 0.30**; idle motor output at rest is 0.05.
   Re-run the sweep (now 0.10 → 0.60) to bracket it.
+  **⚠ CONTRADICTED by Session 3 (2026-07-27, see revision note): closed-loop
+  flight at hover=0.25 sank while commanding a mean thrust of 0.84 — hover is
+  NOT below 0.30. Do not trust this bullet; re-measure with
+  `probe.py --thrust-check` (0.10 → 0.95 + airborne |accel| ratio).**
 - Attitude-hold dwell at 0.30: gyro exactly zero (peak 0.000) — but the hold keeps
   the **initial pad attitude (17.8° nose-up)**, so the tilted thrust vector
   accelerated the drone to ~9.5 m/s horizontally (toward −x, the course direction)
@@ -248,7 +273,7 @@ Observed over `uv run python tools/probe.py --duration 60` on `AIGP_VQ1_3390`
 |---|---|---|
 | HEARTBEAT | ~10 | armed state (armed=True without us arming) |
 | TIMESYNC | ~9 | timesync exchange |
-| HIGHRES_IMU | ~87–101 | raw IMU; rest vector tilted 17.8° (see §1) |
+| HIGHRES_IMU | ~87–101 | raw IMU; rest vector tilted 17.8° (see §1); **~47 Hz in Session 3 (2026-07-27)** |
 | ATTITUDE | ~115 | **back on 3390**; live values; euler pitch sign flickers near yaw=±π |
 | LOCAL_POSITION_NED | ~94 | **back on 3390**; live values (pad at origin, z=0.02) |
 | ODOMETRY | ~73 | **back on 3390**; live values; quat is the preferred attitude source |

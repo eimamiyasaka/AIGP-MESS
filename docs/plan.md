@@ -213,6 +213,17 @@ recorded Session-2b telemetry shapes.
 > **Remaining for the full Phase 3 gate: the user-run real-sim
 > `flight_check.py` session** (same manoeuvre live, record hover thrust and
 > the §4 advance condition in `sim_findings.md`).
+>
+> **Update (2026-07-27): first real session FAILED — hover-thrust mismatch.**
+> With the assumed 0.25 the cascade diverged (mean commanded thrust 0.8448
+> while sinking; see the Session-3 revision note in `sim_findings.md`).
+> "Hover < 0.30" is wrong; true hover is likely ~0.7–0.85. Sequence to
+> re-close the gate: (1) `probe.py --thrust-check` (new focused mode,
+> validated on fake_sim) to measure the real constant, (2) update
+> `[control].hover_thrust` + `[fake_sim].hover_thrust` + the code/test
+> defaults together (offline suite must stay green with the real value),
+> (3) re-run `flight_check.py` — it now writes a full `runs/` bundle and
+> aborts + resets past a 30 m divergence instead of flying off the map.
 
 Desired position/velocity → `send_rates`, at 90 Hz:
 
