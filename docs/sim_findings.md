@@ -103,6 +103,25 @@ leave guesses.**
 > stationary at 2 m suggests the static constant may sit nearer 0.30 than
 > 0.40 — the next settled flight_check hold pins it.
 
+> **Revision note (2026-07-27, Session 3e — CONTROL LOOP VALIDATED ON THE REAL
+> SIM; Phase 3 gate met).** With the Session-3d convention maps applied,
+> `flight_check --config config/real.toml` flew the full manoeuvre cleanly
+> (`runs/20260727T120518Z`): takeoff settled 0.28 m, 10 m translate settled
+> 0.24 m, 10 s hold with **position error mean 0.124 m / max 0.237 m, speed
+> mean 0.017 m/s, drift 0.157 m, zero collisions**. The convention inversion
+> was the entire cause of both earlier runaways.
+> - **HOVER THRUST = 0.266** (measured: commanded 0.2655–0.2665 across the
+>   settled hold at v ≈ 0). This supersedes every earlier estimate. Note the
+>   original "< 0.30" guess was essentially right and **the Session-3b sweep's
+>   0.40 was drag-contaminated** — it was read while climbing 10+ m/s, so the
+>   IMU saw thrust minus drag. That independently **confirms substantial
+>   vertical drag** at speed (§3's "no damping" holds only near hover).
+> - Start pose now reads `yaw = +3.140` (was −3.140): expected — the corrected
+>   quaternion negates yaw, and ±π is the same heading. Everything downstream
+>   wraps yaw errors, and the flight confirms it.
+> - §4 advance condition still unobserved: the 10 m check manoeuvre stops well
+>   short of gate 0 (x = −23.3). It will be recorded from the first full VQ run.
+
 How this was captured:
 ```
 uv run python tools/probe.py --duration 30      # surviving rates, num_gates, race status, collisions, camera

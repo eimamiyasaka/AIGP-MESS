@@ -235,10 +235,15 @@ class VQ1Mission:
         if self._phase == "stopped":
             return False
 
-        # Finish always wins over the other terminal conditions.
-        if rs.is_finished:
-            if self._phase in ("bringup", "hold"):
-                return self._stop("race_finished")  # never flew — session was done
+        # Finish always wins over the other terminal conditions — but only once
+        # we have actually FLOWN. An is_finished seen while still on the pad is
+        # a stale status from a previous race (e.g. the moment before our reset
+        # lands): reporting "race_finished" for it would be a lie, and taking
+        # off into it would command motion in a dead session. Bring-up and hold
+        # therefore treat it as "not ready yet" (see _tick_bringup/_tick_hold)
+        # and let the reset clear it, or bringup_timeout catch a session that
+        # really is over.
+        if rs.is_finished and self._phase not in ("bringup", "hold"):
             if self._phase != "finish":
                 self._enter_finish(estimate, now)
         if self._phase == "finish":
@@ -280,6 +285,7 @@ class VQ1Mission:
     def _tick_bringup(self, estimate: StateEstimate, rs, gates, now: float) -> None:
         ready = (not estimate.stale
                  and rs.race_start_boot_time_ms >= 0
+                 and not rs.is_finished  # stale finish from a previous race
                  and len(gates) > 0
                  and self._planner.route is not None)
         if ready:
@@ -292,6 +298,8 @@ class VQ1Mission:
                 f"race_start_ms={rs.race_start_boot_time_ms} gates={len(gates)}"))
 
     def _tick_hold(self, estimate: StateEstimate, rs, now: float) -> None:
+        if rs.is_finished:
+            return  # stale finish (a race cannot end before it starts) — wait
         if rs.sim_boot_time_ms < rs.race_start_boot_time_ms + self._cfg.start_margin_ms:
             return  # countdown running — keep commanding nothing
         n, e, d = estimate.position

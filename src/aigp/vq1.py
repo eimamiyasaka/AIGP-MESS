@@ -13,6 +13,7 @@ A successful run ends with ``summary.json`` reporting
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from aigp.control import CascadeRateController
@@ -22,11 +23,25 @@ from aigp.pipeline import run_pipeline
 from aigp.planning import WaypointPlanner
 from aigp.settings import load_config
 
+log = logging.getLogger(__name__)
+
 __all__ = ["run_vq1"]
 
 
-def run_vq1(config_path: Path) -> Path:
-    """Fly the VQ1 course once. Returns the run directory (with summary.json)."""
+def run_vq1(config_path: Path, *, reset_first: bool = False) -> Path:
+    """Fly the VQ1 course once. Returns the run directory (with summary.json).
+
+    ``reset_first`` sends ``MAVLINK_CMD_SIM_RESET`` once the link is up, before
+    the mission's first tick. This is what makes the run genuinely
+    one-command: the sim transmits track data (the gate map) only at race start
+    and after a reset, so a client that merely connects mid-session never sees
+    the map and would sit in bring-up until it times out. The reset is cheap
+    (~2 s), respawns on the pad still armed, restarts the countdown (the
+    mission then holds through it), and does not rewind ``active_gate_index``
+    (both planner and mission count passes relative to the index they first
+    observe). Off by default so the offline tests keep exercising the plain
+    connect path.
+    """
     config_path = Path(config_path)
     cfg = load_config(config_path)
     planner = WaypointPlanner(cfg.planning)
@@ -37,10 +52,16 @@ def run_vq1(config_path: Path) -> Path:
         controller=controller,
         gates_total=cfg.planning.expected_gates,
     )
+    def _reset(bridge) -> None:
+        log.info("resetting the sim for a clean race start (track data is only "
+                 "transmitted at race start / after a reset)")
+        bridge.reset_sim()
+
     return run_pipeline(
         config_path,
         estimator=PoseTelemetryEstimator(**cfg.estimation),
         planner=planner,
         controller=controller,
         mission=mission,
+        on_start=_reset if reset_first else None,
     )

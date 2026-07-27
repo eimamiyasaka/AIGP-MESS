@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from aigp.comms.mavlink_bridge import MAVLinkBridge
@@ -26,6 +27,7 @@ def run_pipeline(
     planner: Planner | None = None,
     controller: Controller | None = None,
     mission: Mission | None = None,
+    on_start: Callable[[MAVLinkBridge], None] | None = None,
 ) -> Path:
     """Run the pipeline once. Returns the run directory.
 
@@ -43,6 +45,12 @@ def run_pipeline(
       (start discipline: any motion before race start is a DSQ).
     - ``stop_reason``: replaces the generic "mission_complete" in summary.json.
     - ``summary_fields()``: dict merged into summary.json.
+
+    ``on_start(bridge)`` runs once, after the link is up and before the first
+    loop — the hook for anything that must happen on THIS connection (the VQ
+    run resets the sim here, because track data is only transmitted at race
+    start / after a reset, so a client that resets before connecting misses
+    the map).
     """
     config_path = Path(config_path)
     cfg = load_config(config_path)
@@ -96,6 +104,8 @@ def run_pipeline(
                          cfg.link.command_rate_hz, cfg.mission.max_seconds)
                 if not getattr(mission, "suppress_arm", False):
                     bridge.arm()
+                if on_start is not None:
+                    on_start(bridge)
                 next_t = time.monotonic()
 
                 try:

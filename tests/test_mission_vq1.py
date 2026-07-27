@@ -157,6 +157,22 @@ def test_bringup_waits_for_gates_and_route(fake_t):
     assert m.phase == "hold"
 
 
+def test_stale_finished_status_during_bringup_is_not_a_win(fake_t):
+    """A pre-reset is_finished (previous race) must NOT be reported as
+    race_finished — we never flew. Bring-up waits it out; once the reset lands
+    the run proceeds normally."""
+    m = _mission()
+    finished = _rs(sim_ms=90000, start_ms=5000, finish_ns=12345, idx=6)
+    assert m.tick(_est(), _vs(finished))
+    assert m.phase == "bringup" and m.stop_reason is None
+    assert m.override_setpoint(_est(), object()) is None
+
+    # Reset lands: fresh countdown, no finish time -> normal bring-up -> hold.
+    fake_t[0] += 0.1
+    assert m.tick(_est(), _vs(_rs(sim_ms=500, start_ms=3300)))
+    assert m.phase == "hold"
+
+
 def test_bringup_timeout_stops_with_reason(fake_t):
     m = _mission(bringup_timeout_s=60.0)
     stale = _est(stale=True, sources=("local_position", "odometry", "imu"))
@@ -412,11 +428,18 @@ def test_vq1_full_course_end_to_end(tmp_path):
 
 
 def test_vq1_time_cap_stops_cleanly(tmp_path):
+    """Also covers reset_first: the run resets on its own connection, waits out
+    the fresh countdown, and still honours the cap."""
     with _vq1_env(tmp_path, mission_over={"vq_time_cap_s": 3.0}) as (_, cfg_path, _r):
-        run_dir = run_vq1(cfg_path)
+        run_dir = run_vq1(cfg_path, reset_first=True)
     summary = _summary(run_dir)
     assert summary["stop_reason"] == "time_cap", summary
     assert summary["finished"] is False
+    # The reset must be the first thing on the wire, before any flight command.
+    cmds = [json.loads(line)
+            for line in (run_dir / "commands.jsonl").read_text().splitlines()]
+    assert cmds and cmds[0]["cmd"] == "SET_ATTITUDE_TARGET", \
+        "flight commands are still rates-only after a reset"
 
 
 def test_vq1_link_loss_on_sim_kill(tmp_path):

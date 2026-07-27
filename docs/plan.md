@@ -231,14 +231,16 @@ recorded Session-2b telemetry shapes.
 > notes). Fix deployed as identity-default convention maps:
 > `[estimation].quat_signs`/`gyro_signs` + `[control].rate_signs`, set to
 > the live values only in `config/real.toml` — fake_sim and the offline
-> suite are untouched. Sequence to re-close the gate: (1) re-run
-> `flight_check.py --config config/real.toml` — its settled hover-thrust
-> mean pins the exact constant (bracket 0.40, hints it may sit nearer
-> 0.30); (2) then re-mirror fake_sim to the CHANGED build (conventions,
-> ~0.73–0.9 rate gains, hover, elevated pad, suspected vertical drag,
-> ~47 Hz IMU) and propagate the constants into `default.toml` + code/test
-> defaults together, deleting `config/real.toml`; (3) only then attempt
-> `run_vq1.py --config config/real.toml`.
+> suite are untouched.
+>
+> **RESOLVED (2026-07-27, Session 3e) — THE GATE IS MET.** With the maps
+> applied the manoeuvre flew clean (takeoff 0.28 m, translate 0.24 m, hold
+> error mean 0.124 m / drift 0.157 m / peak speed 0.148 m/s, zero
+> collisions) and pinned **hover thrust = 0.266**. Follow-up after the first
+> full VQ run: re-mirror fake_sim to the CHANGED build (conventions, ~0.73
+> rate gains, hover 0.266, elevated pad, confirmed vertical drag, ~47 Hz
+> IMU), propagate the constants into `default.toml` + code/test defaults,
+> and delete `config/real.toml`.
 
 Desired position/velocity → `send_rates`, at 90 Hz:
 
@@ -412,10 +414,10 @@ measures everything this plan depends on in one session.
 
 | Phase | Deliverable | Hard gate |
 |---|---|---|
-| 0 | Remaining probe answers (hover, §4, §5, DSQ) | Recorded in `sim_findings.md` |
+| 0 | 🟡 Probe answers (hover ✅ 0.266; §4/§5/DSQ pending the first full run) | Recorded in `sim_findings.md` |
 | 1 | ✅ `fake_sim` v2 mirroring measured 3390 (2026-07-26) | Probe output shape matches real; tests green |
 | 2 | ✅ `PoseTelemetryEstimator` (2026-07-26) | Correct pose from live sources; quat edge cases tested |
-| 3 | 🟡 `CascadeRateController` (2026-07-26, offline gate met) | Real sim: takeoff → translate → stop → 10 s hold (`tools/flight_check.py`, user-run) |
+| 3 | ✅ `CascadeRateController` (real-sim gate met 2026-07-27) | Real sim: takeoff → translate → stop → 10 s hold (err mean 0.124 m, drift 0.157 m) |
 | 4 | ✅ `WaypointPlanner` + retry (2026-07-26) | All 6 gates + injected miss recovered on `fake_sim` v2 |
 | 5 | 🟡 `VQ1Mission` + `tools/run_vq1.py` (2026-07-26, offline gate met) | **Real sim: full course, `is_finished`, no input** (user-run) |
 | 6 | Tuning & repeatability | **≥ 5 consecutive clean completions** |
