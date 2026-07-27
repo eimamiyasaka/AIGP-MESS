@@ -38,6 +38,71 @@ leave guesses.**
 > `DATA_TRANSMISSION_HANDSHAKE` in 17 s) — a VQ run must start from a race
 > start or reset.
 
+> **Revision note (2026-07-27, Session 3b — `probe.py --thrust-check`).**
+> Sweep output (full log in the session transcript):
+> `0.10/0.15` pinned (|a| 9.81) → **at `0.20` the drone SLID OFF THE PAD**
+> (threat-1 impulse 0.006, z fell to +18.9 m and rested on terrain — **the pad
+> is elevated ~19 m above nearby terrain**; the tilted thrust pushes the drone
+> off the edge at any sub-hover setting; fake_sim's pad-level plateau does not
+> model this) → climbing off terrain from `0.35`, airborne readings
+> `|a| = 11.18 @ 0.40`, `10.54 @ 0.45`, dwell `9.74 @ 0.419` (refined 0.422).
+> **Static hover bracket: ≈ 0.40 ± 0.05** — supersedes BOTH prior §3 numbers
+> (<0.30 and ~0.70–0.75). The airborne |a| *decreasing* while the command rose
+> is impossible for a static thrust map: the drone was climbing 10–14 m/s, so
+> suspect **velocity-dependent (vertical) drag or a nonlinear thrust curve** —
+> unresolved; a settled flight_check hover (commanded-thrust mean at v≈0) will
+> pin the static constant. Together with Session 3's ~47 Hz IMU and the
+> vanished euler flicker, treat every 2026-07-25 §3 constant as *suspect —
+> the build has likely been updated in place*. Interim: real-sim runs use
+> `config/real.toml` (hover_thrust 0.40); default.toml keeps 0.25 so the
+> offline fake_sim suite stays self-consistent until the value is locked in.
+
+> **Revision note (2026-07-27, Session 3c — divergence root cause FOUND).**
+> `flight_check --config config/real.toml` (hover 0.40) still diverged
+> (mean commanded thrust 0.9043, aborted at 30 m by the new guard) — but this
+> time with a full log bundle (`runs/20260727T111940Z`), and the trace is
+> unambiguous: **the live sim's gyro + rate-command convention has the PITCH
+> axis inverted relative to its own ODOMETRY quaternion.** Commanding +pitch
+> rate reads back +gyro (rates tracked, 100% sign agreement) while the
+> quaternion pitch moves the *opposite* way (−0.31 → −1.56 rad in 1.5 s: the
+> controller "levelled" the drone into a −90° pitch-over at full thrust).
+> Least-squares over the tumble: `gyro = diag(+0.75, −0.75, +0.75) @ ω_true`
+> — **only pitch is flipped; roll/yaw are upright; tracking gain now ~0.75–0.9
+> on all axes** (was 1.0/1.0/0.89). The quaternion is the truthful frame
+> (it matches the IMU gravity vector at rest and the observed acceleration
+> direction all through the runaway); the stable **+0.311** `ATTITUDE` euler
+> pitch is in the *command/gyro* convention — consistent with the flip.
+> **This also re-explains §3's motor-differential anomaly: the motor labels
+> were never swapped — the gyro y-axis is inverted.** Fix deployed: the
+> controller now maps true body rates to the command convention at the send
+> boundary (`[control].rate_signs`; `config/real.toml` = `[1, -1, 1]`,
+> default identity matches fake_sim). Hover 0.40 stands (the thrust-check
+> dwell was zero-rate, unaffected by the flip).
+
+> **Revision note (2026-07-27, Session 3d — the FULL convention, supersedes
+> 3c's partial fix).** The Session-3c pitch-only patch flew again
+> (`runs/20260727T112915Z`): takeoff and pitch/thrust behaved (levelled the
+> pad tilt, reached the 2 m target, thrust settling ~0.25–0.31), then a pure
+> ROLL-axis runaway — commanded negative roll, the quat obeyed, the physics
+> accelerated the *opposite* way (−E to −7.9 m/s at the tilt cap). The quat's
+> roll sign is inverted too; the pad pose is roll/yaw-degenerate, which is why
+> the 3c gravity check could only validate pitch. Exhaustive fit over BOTH
+> divergent bundles (676 samples, predicted thrust direction vs measured
+> specific force): **the ODOMETRY quaternion is a left-handed-engine export —
+> negating its x and z vector components gives the true attitude (mean
+> cosine 0.974; next-best transform 0.879) — and against that true frame the
+> gyro/rate-command interface is negated on ALL THREE axes with gain ~0.73**
+> (fitted −0.70/−0.76/−0.69; the uniform inversion also re-explains the §3
+> motor-differential "swap" and the stable +0.311 euler pitch). Velocity
+> telemetry is fine at macro scale (reported v matches position over 0.3 s
+> windows; sample-level derivative noise is repeated-physics-frame artefact).
+> Fix deployed: `[estimation].quat_signs = [1,-1,1,-1]`,
+> `[estimation].gyro_signs = [-1,-1,-1]`,
+> `[control].rate_signs = [-1,-1,-1]` (all identity by default for fake_sim;
+> set in `config/real.toml`). Hover: the commanded thrust while briefly
+> stationary at 2 m suggests the static constant may sit nearer 0.30 than
+> 0.40 — the next settled flight_check hold pins it.
+
 How this was captured:
 ```
 uv run python tools/probe.py --duration 30      # surviving rates, num_gates, race status, collisions, camera

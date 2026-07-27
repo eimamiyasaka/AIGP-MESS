@@ -217,13 +217,28 @@ recorded Session-2b telemetry shapes.
 > **Update (2026-07-27): first real session FAILED — hover-thrust mismatch.**
 > With the assumed 0.25 the cascade diverged (mean commanded thrust 0.8448
 > while sinking; see the Session-3 revision note in `sim_findings.md`).
-> "Hover < 0.30" is wrong; true hover is likely ~0.7–0.85. Sequence to
-> re-close the gate: (1) `probe.py --thrust-check` (new focused mode,
-> validated on fake_sim) to measure the real constant, (2) update
-> `[control].hover_thrust` + `[fake_sim].hover_thrust` + the code/test
-> defaults together (offline suite must stay green with the real value),
-> (3) re-run `flight_check.py` — it now writes a full `runs/` bundle and
-> aborts + resets past a 30 m divergence instead of flying off the map.
+> "Hover < 0.30" is wrong. **(2026-07-27 later) `--thrust-check` ran: static
+> hover ≈ 0.40 ± 0.05** (sim_findings Session-3b note — which also found the
+> pad sits ~19 m above nearby terrain, and airborne |accel| readings that
+> suggest velocity-dependent drag or a nonlinear thrust map; the 2026-07-25
+> control constants are suspect — the build has likely changed in place).
+> **(2026-07-27, Sessions 3c–3d): divergence root cause found — the live
+> sim's conventions are a left-handed-engine export.** The ODOMETRY quat
+> needs its x/z vector components negated to be the true attitude, and the
+> gyro/rate-command interface is negated on ALL axes vs true body rates
+> (gain ~0.73). Fitted exhaustively over both divergent flight_check bundles
+> (thrust-direction agreement 0.974/676 samples; sim_findings Session-3c/3d
+> notes). Fix deployed as identity-default convention maps:
+> `[estimation].quat_signs`/`gyro_signs` + `[control].rate_signs`, set to
+> the live values only in `config/real.toml` — fake_sim and the offline
+> suite are untouched. Sequence to re-close the gate: (1) re-run
+> `flight_check.py --config config/real.toml` — its settled hover-thrust
+> mean pins the exact constant (bracket 0.40, hints it may sit nearer
+> 0.30); (2) then re-mirror fake_sim to the CHANGED build (conventions,
+> ~0.73–0.9 rate gains, hover, elevated pad, suspected vertical drag,
+> ~47 Hz IMU) and propagate the constants into `default.toml` + code/test
+> defaults together, deleting `config/real.toml`; (3) only then attempt
+> `run_vq1.py --config config/real.toml`.
 
 Desired position/velocity → `send_rates`, at 90 Hz:
 

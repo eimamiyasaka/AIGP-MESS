@@ -134,6 +134,17 @@ class CascadeRateController:
         self.yaw_p = float(cfg.get("yaw_p", 3.0))            # 1/s
         self.max_rate = float(cfg.get("max_rate", 3.0))      # rad/s roll/pitch
         self.max_yaw_rate = float(cfg.get("max_yaw_rate", 1.5))  # rad/s
+        # Sign map from TRUE body rates (the frame all cascade math runs in)
+        # to the sim's COMMAND/gyro convention, applied only at the send
+        # boundary. Session 3d (2026-07-27, fitted over both divergent-flight
+        # bundles): with the estimator's quat convention corrected
+        # (quat_signs [1,-1,1,-1]), the live sim's gyro/rate-command interface
+        # is negated on ALL axes vs true rates (gain ~0.73) — real-sim configs
+        # set [-1, -1, -1]. The default identity matches fake_sim.
+        signs = cfg.get("rate_signs", (1.0, 1.0, 1.0))
+        if len(signs) != 3:
+            raise ValueError(f"rate_signs must have 3 entries, got {signs!r}")
+        self.rate_signs = tuple(float(s) for s in signs)
 
         self._integral = [0.0, 0.0, 0.0]
         self._prev_vel_err: Vec3 | None = None
@@ -203,4 +214,5 @@ class CascadeRateController:
                             -self.max_rate, self.max_rate)
         yaw_rate = _clamp(self.yaw_p * _wrap_pi(setpoint.yaw - yaw),
                           -self.max_yaw_rate, self.max_yaw_rate)
-        bridge.send_rates(roll_rate, pitch_rate, yaw_rate, thrust)
+        sr, sp, sy = self.rate_signs
+        bridge.send_rates(sr * roll_rate, sp * pitch_rate, sy * yaw_rate, thrust)

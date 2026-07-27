@@ -123,6 +123,38 @@ def test_world_velocity_comes_from_local_position_not_odometry():
     assert est.velocity == pytest.approx((1.0, 2.0, 3.0))
 
 
+def test_quat_signs_recover_true_attitude_from_live_convention():
+    """Session 3d (2026-07-27): the LIVE sim's ODOMETRY quat is a left-handed
+    export — x and z vector components negated. With quat_signs [1,-1,1,-1]
+    the estimator must recover the true attitude; the pad pose is degenerate
+    in roll, so test with a pure roll: true roll +0.5 arrives with x flipped."""
+    q_true = _euler_to_quat(0.5, 0.0, 0.0)
+    q_live = (q_true[0], -q_true[1], q_true[2], -q_true[3])
+    state = _fresh_state(odom_orientation=q_live)
+
+    raw = PoseTelemetryEstimator().update(state, [])
+    assert raw.attitude_rpy[0] == pytest.approx(-0.5, abs=1e-5), \
+        "without the map the roll sign is wrong (the Session-3c runaway)"
+
+    fixed = PoseTelemetryEstimator(
+        quat_signs=(1.0, -1.0, 1.0, -1.0)).update(state, [])
+    assert fixed.attitude_rpy[0] == pytest.approx(0.5, abs=1e-5)
+    assert fixed.attitude_quat == pytest.approx(q_true)
+
+
+def test_gyro_signs_map_raw_gyro_to_true_rates():
+    state = _fresh_state(imu_gyro=(0.1, -0.2, 0.3))
+    est = PoseTelemetryEstimator(gyro_signs=(-1.0, -1.0, -1.0)).update(state, [])
+    assert est.angular_velocity == pytest.approx((-0.1, 0.2, -0.3))
+
+
+def test_bad_sign_maps_rejected():
+    with pytest.raises(ValueError):
+        PoseTelemetryEstimator(quat_signs=(1.0, -1.0, 1.0))
+    with pytest.raises(ValueError):
+        PoseTelemetryEstimator(gyro_signs=(1.0, -1.0))
+
+
 def test_staleness_flags_per_source():
     old_us = int(time.time() * 1e6) - 2_000_000  # 2 s ago > 0.5 s window
     est = PoseTelemetryEstimator(stale_after_s=0.5)

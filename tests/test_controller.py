@@ -197,6 +197,31 @@ def test_empty_config_section_works():
     assert ctl2.max_speed == 3.0
 
 
+def test_rate_signs_flip_only_the_sent_axes():
+    """Session 3c (2026-07-27): the live sim's rate-command/gyro convention has
+    the pitch axis inverted relative to its own quaternion. rate_signs maps the
+    controller's true-frame rates to the sim convention at the send boundary —
+    the internal cascade (and every other axis) must be untouched."""
+    est = _estimate(rpy=(0.0, -0.3, 0.0))  # tilted: wants a positive pitch rate
+    sp = Setpoint(position=(0.0, 0.0, -2.0), yaw=0.2)
+
+    plain = _SpyBridge()
+    CascadeRateController({}).step(est, sp, plain)
+    flipped = _SpyBridge()
+    CascadeRateController({"rate_signs": [1.0, -1.0, 1.0]}).step(est, sp, flipped)
+
+    r0, p0, y0, t0 = plain.rates[-1]
+    r1, p1, y1, t1 = flipped.rates[-1]
+    assert p0 > 0.5, "levelling a nose-down tilt needs a positive true pitch rate"
+    assert p1 == pytest.approx(-p0), "pitch must be sign-flipped on the wire"
+    assert (r1, y1, t1) == pytest.approx((r0, y0, t0)), "other axes untouched"
+
+
+def test_bad_rate_signs_rejected():
+    with pytest.raises(ValueError):
+        CascadeRateController({"rate_signs": [1.0, -1.0]})
+
+
 # ---- closed loop on fake_sim (the Phase 3 offline gate) -------------------------
 
 

@@ -112,3 +112,8 @@ att_p = 6.0        # attitude error -> body rate [1/s]
 yaw_p = 3.0
 max_rate = 3.0     # roll/pitch rate cap [rad/s]
 max_yaw_rate = 1.5
+# True-body-rate -> command/gyro convention signs, applied at the send
+# boundary. Identity matches fake_sim; the LIVE sim needs [-1.0, -1.0, -1.0]
+# plus [estimation].quat_signs/gyro_signs — see config/real.toml and
+# sim_findings Session 3d.
+rate_signs = [1.0, 1.0, 1.0]

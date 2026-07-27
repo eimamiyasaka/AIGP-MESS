@@ -54,6 +54,8 @@ def _fmt(v) -> str:
         return repr(v)
     if isinstance(v, str):
         return f'"{v.replace(chr(92), chr(92)*2).replace(chr(34), chr(92)+chr(34))}"'
+    if isinstance(v, list):
+        return "[" + ", ".join(_fmt(x) for x in v) + "]"
     raise TypeError(f"unsupported toml value: {type(v).__name__}")
 
 

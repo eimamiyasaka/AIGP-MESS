@@ -187,7 +187,7 @@ def main() -> int:
     ) as bridge:
         tap = _RatesTap(bridge)
         ctl = CascadeRateController(cfg.control)
-        est = PoseTelemetryEstimator()
+        est = PoseTelemetryEstimator(**cfg.estimation)
         watch = _GateWatch()
 
         _wait_telemetry(bridge)

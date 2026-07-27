@@ -39,7 +39,7 @@ def run_vq1(config_path: Path) -> Path:
     )
     return run_pipeline(
         config_path,
-        estimator=PoseTelemetryEstimator(),
+        estimator=PoseTelemetryEstimator(**cfg.estimation),
         planner=planner,
         controller=controller,
         mission=mission,
