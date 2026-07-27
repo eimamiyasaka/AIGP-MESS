@@ -69,10 +69,12 @@ max_seconds = 10.0
 
 [estimation]
 # MEASURED live-3391 convention (docs/sim_findings2.md §3, camera-confirmed):
-# the sim's gyro is negated on ALL axes relative to true body rates. The VQ2
-# estimator must map the raw gyro back to the true frame with these signs.
-# NOTE: fake_sim still mirrors identity conventions until its Phase 1
-# re-mirror; offline tests construct their subsystems with explicit dicts.
+# the sim's gyro is negated on ALL axes relative to true body rates.
+# AttitudeFilter maps the raw gyro back to the true frame with these signs at
+# its input boundary; fake_sim v3 shares the negated convention, so this one
+# config is correct against both sims. The filter's remaining knobs (kp, ki,
+# accel_gate, bias_limit, bias_rate_max, max_dt, converged_after_s) all have
+# code defaults — see src/aigp/estimation/attitude.py.
 gyro_signs = [-1.0, -1.0, -1.0]
 
 [planning]
