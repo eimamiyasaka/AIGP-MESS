@@ -73,49 +73,23 @@ class LoggingConfig:
 @dataclass(frozen=True)
 class MissionConfig:
     """Mission knobs. ``max_seconds`` caps the generic no-op pipeline (the smoke
-    tests depend on it staying small); the vq_* / lifecycle fields drive the
-    Phase 5 :class:`aigp.mission.VQ1Mission` and all default so older config
-    files load. The VQ run cap deliberately has its OWN field — the spec's
-    8-minute budget counts from race start, not from process launch."""
+    tests depend on it staying small). The VQ1Mission lifecycle fields were
+    removed with VQ1; the Phase 6 :class:`VQ2Mission` will define its own."""
 
     max_seconds: float
-    # VQ1 run lifecycle (Phase 5).
-    vq_time_cap_s: float = 470.0      # spec cap is 480 s from race start; keep margin
-    start_margin_ms: int = 200        # extra hold after race_start_boot_time_ms (DSQ!)
-    bringup_timeout_s: float = 60.0   # telemetry + race status + track data deadline
-    takeoff_height_m: float = 2.0     # climb this far above the pad before racing
-    takeoff_settle_s: float = 0.5     # hover-settle dwell before handing to the planner
-    takeoff_timeout_s: float = 15.0   # proceed to the race anyway after this long
-    finish_hold_s: float = 2.0        # hover after is_finished before stopping
-    link_loss_s: float = 2.0          # sustained estimator staleness -> "link_loss"
-    tumble_gyro_rad_s: float = 6.0    # persistent |gyro| above this -> recover to hover
-    tumble_window_s: float = 0.3      # how long "persistent" is
 
 
 @dataclass(frozen=True)
 class PlanningConfig:
-    """Planner knobs. hover_* feed the no-op HoverPlanner; the rest are the
-    WaypointPlanner route geometry and per-leg speeds (all default so older
-    config files load)."""
+    """Planner knobs. hover_* feed the no-op HoverPlanner. The WaypointPlanner
+    route fields were removed with VQ1 (3391 never transmits a gate map —
+    docs/sim_findings2.md §2); the Phase 5 gate-relative planner will define
+    its own."""
 
     hover_x: float
     hover_y: float
     hover_z: float
     hover_yaw: float
-    # Route geometry [m].
-    approach_dist_m: float = 4.0     # approach point this far before the gate plane
-    exit_dist_m: float = 3.0         # exit point this far past it
-    gate_aim_up_m: float = 0.5       # aim this far ABOVE gate centres (inner half-
-    #                                  height is 0.75 m; gate 0's centre sits at
-    #                                  ground level, so pure centres would scrape)
-    capture_radius_m: float = 1.0    # waypoint arrival radius
-    # Per-leg speed caps [m/s].
-    cruise_speed: float = 3.0
-    gate_speed: float = 1.5          # through the gate plane
-    retry_speed: float = 0.8         # re-running a missed leg
-    # Miss handling / map validation.
-    max_retries: int = 2             # re-runs per gate before mission abort
-    expected_gates: int = 6
 
 
 @dataclass(frozen=True)

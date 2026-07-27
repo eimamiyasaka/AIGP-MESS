@@ -142,7 +142,8 @@ rather than dead weight.
 |---|---|
 | `MAVLinkBridge`, `VisionBridge`, `VehicleState`, telemetry/logging, `settings` | **Keep unchanged.** Validated, protocol-correct. |
 | `CascadeRateController` | **Keep**, extended with velocity-setpoint mode. Real-sim validated. |
-| `tools/probe.py`, `tools/flight_check.py` | **Keep.** Phase 0 depends on them. |
+| `tools/probe.py` | **Keep.** Phase 0 depends on it. |
+| `tools/flight_check.py` | ~~Keep~~ **Deleted with the Phase 0 cleanup (2026-07-27):** it was built entirely on `PoseTelemetryEstimator` + position telemetry, neither of which exists on 3391. A VQ2 equivalent (vision-loop flight check) belongs to Phase 7. |
 | `tools/fake_sim.py` | **Rebuild** (Phase 1) — new telemetry budget + real projective camera. |
 | `PoseTelemetryEstimator` | **Delete** once Phase 0 confirms the streams are gone. Superseded by Phase 4. |
 | `WaypointPlanner`, `VQ1Mission`, `tools/run_vq1.py`, `config/real.toml` | **Delete after Phase 0**, unless the map survives. Fold `real.toml`'s measured constants into `default.toml`. |

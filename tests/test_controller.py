@@ -16,12 +16,32 @@ import time
 import pytest
 
 from aigp.control import CascadeRateController, _accel_to_tilt_thrust, _wrap_pi
-from aigp.estimation import PoseTelemetryEstimator, StateEstimate
+from aigp.estimation import StateEstimate
 from aigp.planning import Setpoint
+from aigp.state.vehicle_state import quat_to_rpy
 from test_fake_sim_dynamics import _wait_start, bridge_and_sim  # noqa: F401 (fixture)
 
 HOVER = 0.25
 G = 9.81
+
+
+class _FakeSimTelemetryEstimator:
+    """Test-local stand-in for the deleted VQ1 PoseTelemetryEstimator.
+
+    fake_sim still emits the VQ1 pose streams (its Phase 1 re-mirror to the 3391
+    budget is pending), and the closed-loop controller gate needs a position
+    ground truth from somewhere. Identity conventions, matching fake_sim.
+    """
+
+    def update(self, vehicle_state, detections) -> StateEstimate:
+        q = vehicle_state.odom_orientation or (1.0, 0.0, 0.0, 0.0)
+        return StateEstimate(
+            position=vehicle_state.position_ned or (0.0, 0.0, 0.0),
+            velocity=vehicle_state.velocity_ned or (0.0, 0.0, 0.0),
+            attitude_rpy=quat_to_rpy(q),
+            attitude_quat=q,
+            angular_velocity=vehicle_state.imu_gyro or (0.0, 0.0, 0.0),
+        )
 
 
 class _SpyBridge:
@@ -261,7 +281,7 @@ def test_takeoff_translate_stop_hold(bridge_and_sim):  # noqa: F811
     _wait_start(bridge)
 
     ctl = CascadeRateController({})
-    est = PoseTelemetryEstimator()
+    est = _FakeSimTelemetryEstimator()
     yaw0 = -math.pi
 
     # Takeoff + climb to 2 m over the pad. The controller must level the 17.8 deg

@@ -35,8 +35,8 @@ def run_pipeline(
     replace any of them.
 
     A mission may additionally provide any of these OPTIONAL hooks (all
-    duck-typed — absent on the no-op default, used by the Phase 5
-    ``VQ1Mission``):
+    duck-typed — absent on the no-op default; VQ1's mission used all of them
+    and the Phase 6 ``VQ2Mission`` is expected to as well):
 
     - ``suppress_arm``: truthy → never send an arm command (the VQ auto-arms).
     - ``on_collision(id, threat_level, impulse)``: wired into the bridge.
