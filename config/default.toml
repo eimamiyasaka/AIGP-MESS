@@ -66,6 +66,10 @@ runs_dir = "runs"
 max_seconds = 10.0
 
 [perception]
+# GateDetector knobs all have code defaults (src/aigp/perception/gate_detector.py)
+# — an empty section runs the corpus-validated configuration. The assumed gate
+# squares (gate_side_m = 1.5 inner, gate_outer_m = 2.72 outer) are UNVERIFIED
+# on 3391 (docs/sim_findings2.md §8.4).
 
 [estimation]
 # MEASURED live-3391 convention (docs/sim_findings2.md §3, camera-confirmed):

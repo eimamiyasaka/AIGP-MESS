@@ -1,0 +1,19 @@
+{
+  "_note": "Hand-labelled frame_id ranges (inclusive) for the 2026-07-27 AIGP_3391 corpus, VQ2 Phase 3 gate metrics. 'visible' = a gate is clearly visible (fully in frame, resolvable); 'no_gate' = no gate anywhere in frame. Labelled from contact sheets of the raw frames (stride 8/20), ranges trimmed at episode transitions; frames outside any range are unlabelled and excluded from rates. Pulses no-gate segments are too short/fast-moving to label safely; the flight ceiling sweep provides the no-gate set.",
+  "corpus_3391_pad": {
+    "visible": [[547, 2284]],
+    "no_gate": []
+  },
+  "corpus_3391_flight": {
+    "visible": [[7671, 7808], [8510, 8611]],
+    "no_gate": [[7972, 8255]]
+  },
+  "corpus_3391_pulses": {
+    "visible": [
+      [3194, 3570], [3868, 3998], [4113, 4218], [4322, 4432],
+      [4555, 4660], [4780, 4885], [4994, 5045], [5205, 5290],
+      [5396, 5591]
+    ],
+    "no_gate": []
+  }
+}

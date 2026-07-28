@@ -125,6 +125,22 @@ departing 1 g, the fallback validated against fake_sim):
 - The overhead pitch-pulse frames give a partial course overview: several red
   gates visible along one aisle. **OPEN:** total gate count and course length
   (count from the first flight's `active_gate_index`, or the UI).
+- **Phase 3 corpus analysis (2026-07-28, offline — no new sim session):**
+  - The gate glow **washes out toward pink/white at the core**: HSV saturation
+    collapses (measured S p10 ≈ 70–90 on ring pixels at ~11 m), so an HSV red
+    mask shatters the ring. Red-dominance (`R − max(G,B)`) segmentation holds.
+  - The frame bars carry **dark decorations** ("AI-GP" lettering, checker
+    bands) that flicker the ring topologically open frame-to-frame under JPEG
+    noise, and the top bar can read almost entirely dark from below-gate
+    viewpoints. Detection cannot rely on the aperture being an enclosed hole.
+  - The red "E" signage next to gate 0 is a **detector-grade decoy**: it is a
+    red frame structure genuinely enclosing dark windows, and produces a
+    persistent low-confidence "gate" at ~30 m from the pad viewpoint
+    (centre ≈ (427, 152) px). Phase 4 must associate detections against the
+    predicted gate position rather than existence/confidence alone.
+  - Gate 0 reads **~10.6–10.8 m from the pad** through the assumed intrinsics
+    and assumed gate sizes (inner- and outer-square PnP agree with each other;
+    absolute truth still open, §8.4).
 
 ## 6. Collisions
 
