@@ -13,6 +13,7 @@ __all__ = [
     "Estimator",
     "PassthroughEstimator",
     "StateEstimate",
+    "VisualInertialEstimator",
 ]
 
 _ZERO: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -28,8 +29,20 @@ class StateEstimate:
     angular_velocity: tuple[float, float, float] = _ZERO  # body [rad/s]
     # Link-health flags (Phase 5's link-loss input): a source is stale when its
     # stream has not updated within the estimator's window (or never arrived).
+    # Vision gaps NEVER set stale (the controller zero-rates on it, which would
+    # drop control mid-gate) — vision health is fix_age_s / position_sigma_m.
     stale: bool = False
     stale_sources: tuple[str, ...] = ()
+    # Vision-fix health (Phase 4): age of the last accepted gate fix (None =
+    # never fixed) and the estimator's drift uncertainty. At speed a 1 s
+    # vision gap is metres of uncertainty — the Phase 5 planner slows on it.
+    fix_age_s: float | None = None
+    position_sigma_m: float = 0.0
+    # The anchored gate (local frame), when one is held: the Phase 5 planner's
+    # target. gate_index is the active_gate_index the anchor serves.
+    gate_index: int | None = None
+    gate_position: tuple[float, float, float] | None = None
+    gate_normal: tuple[float, float, float] | None = None
 
 
 class Estimator(Protocol):
@@ -57,3 +70,8 @@ class PassthroughEstimator:
         velocity = vehicle_state.odom_velocity or vehicle_state.velocity_ned or _ZERO
         rpy = vehicle_state.attitude_rpy or _ZERO
         return StateEstimate(position=position, velocity=velocity, attitude_rpy=rpy)
+
+
+# Imported last: vio.py needs StateEstimate from this module (same
+# partially-initialised-package pattern as aigp.perception / gate_detector).
+from aigp.estimation.vio import VisualInertialEstimator  # noqa: E402

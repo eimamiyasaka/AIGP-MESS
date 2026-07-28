@@ -1,0 +1,549 @@
+"""Gate-anchored vision-inertial estimation (VQ2 Phase 4).
+
+Position and velocity are NOT observable from the IMU (docs/plan2.md §1):
+double integration diverges in seconds, so every spatial fix comes from the
+camera. The estimator therefore dead-reckons IMU specific force between gate
+sightings and re-anchors on every accepted detection — gate-anchored, not
+global. No SLAM, no map: one gate anchor at a time, plus a candidate cluster
+for the next gate seen through the current aperture.
+
+Frame ("L", local NED): gravity-aligned via the Phase 2 AttitudeFilter, yaw
+datum = the filter's relative-yaw zero, origin = the drone's position when the
+filter first converges. The origin/datum are arbitrary but CONSISTENT; what a
+single square gate sighting observes is pose relative to the gate (position in
+the gate's frame + heading relative to the gate normal), so the anchor is
+fixed in L from the estimate at first sighting and every later fix corrects
+drone-vs-anchor. Absolute L-vs-world offset is unobservable by construction
+and irrelevant to guidance, which is gate-relative.
+
+Correction model — a two-body scalar-covariance blend (the "simple EKF" the
+plan allows; resist building more):
+
+  * innovation = measured relative gate position minus predicted, in L;
+  * the drone takes fraction sigma_p^2/S of it, the anchor sigma_g^2/S
+    (S = sigma_p^2 + sigma_g^2 + r^2). Freshly anchored from one long-range
+    PnP sample, the anchor is the uncertain body and absorbs most of the
+    correction (averaging PnP noise down the approach); after a vision
+    blackout the drone is the uncertain body and gets re-anchored. Velocity
+    takes a scaled share of the position innovation so fixes also arrest
+    velocity drift;
+  * yaw: the measured gate-normal heading vs the anchored gate yaw, same
+    two-body split, per-fix step capped. Yaw about gravity is unobservable
+    from the IMU (no magnetometer) — gate sightings are its only correction.
+
+Association before correction: an accepted detection must land within an
+innovation gate of the anchor. This — not confidence — is what rejects the
+"E" signage decoy (a real red frame at ~30 m, sim_findings2 §5) and the rare
+merged-ring range outlier. Unassociated detections feed candidate clusters;
+`active_gate_index` (authoritative, ~4 Hz) triggers handover, promoting the
+look-through cluster accumulated during the approach so the through-gate
+blackout hands over cleanly to the next gate's first sighting.
+
+Staleness: `stale` keeps its link-health meaning (IMU/attitude dead — the
+controller zero-rates at hover on it) and is NEVER set by vision gaps, or the
+through-gate blackout would drop control mid-crossing. Vision health is
+exposed separately as `fix_age_s` and `position_sigma_m`.
+
+Scale (sim_findings2 §8.4): the gate sizes behind PnP range are ASSUMED.
+Between consecutive accepted fixes the PnP range change is regressed against
+the IMU-propagated range change, per square ("inner"/"outer") — a wrong
+assumed size shows up as `scale_stats()` ratio != 1 instead of silent bias.
+
+Threading: `update()` runs on the 90 Hz pipeline loop only. The vision thread
+gets attitude through `attitude_view()`, a read-only AttitudeSource returning
+the latest published AttitudeEstimate under a lock — the mutable
+AttitudeFilter itself is never shared across threads.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+
+# NOTE: aigp.estimation.__init__ defines StateEstimate BEFORE importing this
+# module, so the circular import resolves against the partially-initialised
+# package (same pattern as aigp.perception / gate_detector).
+from aigp.estimation import StateEstimate
+from aigp.estimation.attitude import AttitudeEstimate, AttitudeFilter
+from aigp.perception import GateDetection, camera_vec_to_body
+from aigp.state.vehicle_state import VehicleState, quat_to_rpy
+
+Vec3 = tuple[float, float, float]
+Quat = tuple[float, float, float, float]  # w, x, y, z
+
+_ZERO: Vec3 = (0.0, 0.0, 0.0)
+_IDENTITY_QUAT: Quat = (1.0, 0.0, 0.0, 0.0)
+
+
+def _wrap_pi(a: float) -> float:
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def _quat_mul(a: Quat, b: Quat) -> Quat:
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return (
+        aw * bw - ax * bx - ay * by - az * bz,
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+    )
+
+
+def _yaw_quat(psi: float) -> Quat:
+    return (math.cos(psi / 2.0), 0.0, 0.0, math.sin(psi / 2.0))
+
+
+def _rot_body_to_world(q: Quat, v: Vec3) -> Vec3:
+    w, x, y, z = q
+    vx, vy, vz = v
+    return (
+        (1 - 2 * (y * y + z * z)) * vx + 2 * (x * y - z * w) * vy + 2 * (x * z + y * w) * vz,
+        2 * (x * y + z * w) * vx + (1 - 2 * (x * x + z * z)) * vy + 2 * (y * z - x * w) * vz,
+        2 * (x * z - y * w) * vx + 2 * (y * z + x * w) * vy + (1 - 2 * (x * x + y * y)) * vz,
+    )
+
+
+@dataclass
+class _Anchor:
+    """The current gate, fixed in the local frame at anchoring."""
+
+    index: int            # active_gate_index this anchor serves
+    pos: list[float]      # centre in L [m]
+    yaw: float            # heading of the gate normal in L [rad]
+    sigma_m: float
+    sigma_yaw: float
+
+
+class _Cluster:
+    """Running mean of mutually consistent unassociated sightings."""
+
+    __slots__ = ("count", "last_t_us", "nx", "ny", "px", "py", "pz")
+
+    def __init__(self, pos: Vec3, nx: float, ny: float, t_us: int) -> None:
+        self.px, self.py, self.pz = pos
+        self.nx, self.ny = nx, ny
+        self.count = 1
+        self.last_t_us = t_us
+
+    def mean(self) -> Vec3:
+        return (self.px / self.count, self.py / self.count, self.pz / self.count)
+
+    def add(self, pos: Vec3, nx: float, ny: float, t_us: int) -> None:
+        self.px += pos[0]
+        self.py += pos[1]
+        self.pz += pos[2]
+        self.nx += nx
+        self.ny += ny
+        self.count += 1
+        self.last_t_us = t_us
+
+
+class _AttitudeView:
+    """Read-only AttitudeSource for the vision thread (duck-types the
+    GateDetector `attitude=` contract). Never touches the filter — it returns
+    whatever estimate the 90 Hz loop last published."""
+
+    def __init__(self, vio: VisualInertialEstimator) -> None:
+        self._vio = vio
+
+    def update(self, vehicle_state: VehicleState) -> AttitudeEstimate | None:
+        return self._vio.latest_attitude()
+
+
+class VisualInertialEstimator:
+    """IMU propagation + gate-detection fixes -> flyable StateEstimate.
+
+    Constructor takes the shared `[estimation]` dict (AttitudeFilter reads its
+    own keys from the same dict — all VIO keys are `vio_`-prefixed to avoid
+    collisions); every knob has a code default so an empty section works.
+    """
+
+    def __init__(self, params: dict | None = None) -> None:
+        p = dict(params or {})
+        self._filter = AttitudeFilter(p)
+        self.gravity = float(p.get("gravity", 9.81))
+        # Propagation noise: position drift comes from attitude error x g plus
+        # accel scale/bias — sigma_v grows at qa, sigma_p integrates sigma_v.
+        self.qa = float(p.get("vio_qa", 0.35))                    # [m/s^2]
+        self.qyaw = float(p.get("vio_qyaw", 0.004))               # [rad/s]
+        self.max_dt = float(p.get("vio_max_dt", 0.5))             # coast beyond [s]
+        # Measurement noise: PnP translation error scales with range (Phase 3:
+        # p50 ~1.7 % of range); low confidence inflates it.
+        self.meas_base_m = float(p.get("vio_meas_base_m", 0.12))
+        self.meas_frac = float(p.get("vio_meas_frac", 0.03))
+        self.yaw_meas_rad = float(p.get("vio_yaw_meas_rad", 0.15))
+        # Velocity share of a position innovation: the innovation accrued over
+        # the gap since the previous accepted fix, so it converts to velocity
+        # as zeta/gap (floored — at 30 Hz tracking the per-fix zeta is mostly
+        # measurement noise), damped by vel_gain and capped per fix. The
+        # uncapped/unscaled form measurably overshoots speed by ~0.5 m/s at
+        # every post-turn re-acquisition, which is the dominant through-gate
+        # drift term.
+        self.vel_gain = float(p.get("vio_vel_gain", 0.6))
+        self.vel_gap_floor_s = float(p.get("vio_vel_gap_floor_s", 0.33))
+        self.vel_step_max = float(p.get("vio_vel_step_max", 0.35))  # [m/s]
+        self.max_yaw_step = float(p.get("vio_max_yaw_step_rad", 0.15))
+        # Association gate (rejects the E-decoy and mismatched gates).
+        self.assoc_base_m = float(p.get("vio_assoc_base_m", 1.0))
+        self.assoc_sigma = float(p.get("vio_assoc_sigma", 3.0))
+        self.assoc_frac = float(p.get("vio_assoc_frac", 0.05))
+        # Anchoring: consistent-sighting requirement (never anchor on a single
+        # frame, never beyond range, never on the low-confidence decoy).
+        self.anchor_range_max_m = float(p.get("vio_anchor_range_max_m", 25.0))
+        self.anchor_min_frames = int(p.get("vio_anchor_min_frames", 3))
+        self.anchor_min_conf = float(p.get("vio_anchor_min_conf", 0.15))
+        self.cluster_tol_m = float(p.get("vio_anchor_cluster_tol_m", 2.0))
+        self.cluster_expiry_s = float(p.get("vio_cluster_expiry_s", 3.0))
+        self.imu_stale_s = float(p.get("vio_imu_stale_s", 0.5))
+        # Real capture->correction latency is transport + detector + queue: a
+        # loaded machine measurably pushes it past 150 ms, and every
+        # uncompensated millisecond costs v*dt of innovation bias at speed.
+        # The plausibility window in _apply_detection still fences off a
+        # timebase mismatch, so the clamp itself can afford to be generous.
+        self.latency_max_s = float(p.get("vio_latency_max_s", 0.3))
+
+        # Attitude snapshot published for the vision thread.
+        self._pub_lock = threading.Lock()
+        self._published: AttitudeEstimate | None = None
+
+        # Local-frame state (loop thread only).
+        self._initialised = False
+        self._t_us: int | None = None
+        self._imu_seen_mono = 0.0
+        self._p = [0.0, 0.0, 0.0]
+        self._v = [0.0, 0.0, 0.0]
+        self._yaw_off = 0.0
+        self._sig_p = 0.2
+        self._sig_v = 0.1
+        self._sig_yaw = 0.05
+
+        # Attitude history for capture-time rotation of detections: a frame
+        # can be 100-200 ms old by the time its detections drain (transport +
+        # detector + queue), and rotating with the CURRENT attitude during a
+        # ~1 rad/s yaw slew misplaces a 10 m relative vector by up to a metre.
+        # ~0.7 s of (imu_time_ns, quat) pairs covers any plausible latency.
+        self._att_hist: deque[tuple[int, Quat]] = deque(maxlen=64)
+
+        self._anchor: _Anchor | None = None
+        self._clusters: list[_Cluster] = []
+        self._race_index: int | None = None
+        # Prefer promoting candidates BEYOND the just-passed gate's plane.
+        self._prev_plane: tuple[Vec3, Vec3] | None = None  # (point, normal)
+
+        self._fix_t_us: int | None = None
+        # Scale check (sim_findings2 §8.4): per-square weighted LS of PnP range
+        # change vs DEAD-RECKONED range change between consecutive fixes. The
+        # dead-reckoned track (p_dr, v_dr) integrates accel only and is rebased
+        # at each anchoring — the corrected v would leak vision scale back into
+        # the comparison (fixes drag it toward the scaled velocity), and the
+        # whole point is a metric-true yardstick from the accelerometer.
+        self._p_dr = [0.0, 0.0, 0.0]
+        self._v_dr = [0.0, 0.0, 0.0]
+        self._anchor0: list[float] | None = None   # anchor pos frozen at anchoring
+        self._scale_num: dict[str, float] = {}
+        self._scale_den: dict[str, float] = {}
+        self._prev_fix: dict[str, tuple[int, float, float]] = {}  # square -> (t_us, pnp, dr)
+
+    # ---- attitude hand-off to the vision thread ---------------------------------
+
+    def attitude_view(self) -> _AttitudeView:
+        return _AttitudeView(self)
+
+    def latest_attitude(self) -> AttitudeEstimate | None:
+        with self._pub_lock:
+            return self._published
+
+    # ---- diagnostics ------------------------------------------------------------
+
+    def scale_stats(self) -> dict[str, tuple[float, float]]:
+        """Per-square (ratio, weight): PnP-range-rate / IMU-range-rate. A value
+        away from 1.0 means the assumed gate size for that square is wrong by
+        that factor (§8.4). Weight is the accumulated |IMU range change|^2."""
+        out = {}
+        for sq, den in self._scale_den.items():
+            if den > 1e-9:
+                out[sq] = (self._scale_num[sq] / den, den)
+        return out
+
+    # ---- Estimator protocol -----------------------------------------------------
+
+    def update(self, vehicle_state: VehicleState,
+               detections: list[GateDetection]) -> StateEstimate:
+        att = self._filter.update(vehicle_state)
+        if att is not None:
+            with self._pub_lock:
+                self._published = att
+
+        if att is None or not att.converged:
+            return StateEstimate(
+                position=_ZERO, velocity=_ZERO, attitude_rpy=att.rpy if att else _ZERO,
+                attitude_quat=att.quat if att else _IDENTITY_QUAT,
+                angular_velocity=att.body_rates if att else _ZERO,
+                stale=True, stale_sources=("imu",) if att is None else ("attitude",),
+            )
+
+        if not self._initialised:
+            self._initialised = True
+            self._t_us = att.t_us
+            self._imu_seen_mono = time.monotonic()
+
+        q_full = _quat_mul(_yaw_quat(self._yaw_off), att.quat)
+
+        if att.t_us > self._t_us:
+            dt = (att.t_us - self._t_us) / 1e6
+            self._t_us = att.t_us
+            self._imu_seen_mono = time.monotonic()
+            self._propagate(q_full, vehicle_state.imu_accel, dt)
+            self._att_hist.append((att.t_us * 1000, q_full))
+
+        idx = vehicle_state.race_status.active_gate_index
+        if self._race_index is None:
+            self._race_index = idx
+        elif idx > self._race_index:
+            self._handover(idx)
+
+        for det in detections:
+            self._apply_detection(det, q_full)
+        if self._anchor is None:
+            self._try_anchor()
+        # Yaw corrections change q_full; rebuild for the emitted estimate.
+        q_full = _quat_mul(_yaw_quat(self._yaw_off), att.quat)
+
+        # IMU staleness by wall clock since the last NEW sample: the snapshot's
+        # imu_time_us cannot detect a dead stream (it freezes along with the
+        # filter's t_us and their difference stays zero). stale => the
+        # controller zero-rates at hover; vision gaps must never trip this.
+        stale = (time.monotonic() - self._imu_seen_mono) > self.imu_stale_s
+
+        anchor = self._anchor
+        return StateEstimate(
+            position=(self._p[0], self._p[1], self._p[2]),
+            velocity=(self._v[0], self._v[1], self._v[2]),
+            attitude_rpy=quat_to_rpy(q_full),
+            attitude_quat=q_full,
+            angular_velocity=att.body_rates,
+            stale=stale,
+            stale_sources=("imu",) if stale else (),
+            fix_age_s=(None if self._fix_t_us is None
+                       else max(0.0, (self._t_us - self._fix_t_us) / 1e6)),
+            position_sigma_m=self._sig_p,
+            gate_index=anchor.index if anchor else None,
+            gate_position=tuple(anchor.pos) if anchor else None,
+            gate_normal=((math.cos(anchor.yaw), math.sin(anchor.yaw), 0.0)
+                         if anchor else None),
+        )
+
+    # ---- propagation ------------------------------------------------------------
+
+    def _propagate(self, q_full: Quat, accel: Vec3 | None, dt: float) -> None:
+        if dt <= 0.0:
+            return
+        if accel is not None and dt <= self.max_dt:
+            aw = _rot_body_to_world(q_full, accel)
+            a = (aw[0], aw[1], aw[2] + self.gravity)
+            for i in range(3):
+                self._v[i] += a[i] * dt
+                self._p[i] += self._v[i] * dt
+                self._v_dr[i] += a[i] * dt
+                self._p_dr[i] += self._v_dr[i] * dt
+        else:
+            # Dropout: mid-gap acceleration is unknown — coast on velocity.
+            for i in range(3):
+                self._p[i] += self._v[i] * min(dt, self.max_dt)
+                self._p_dr[i] += self._v_dr[i] * min(dt, self.max_dt)
+        self._sig_v = min(6.0, self._sig_v + self.qa * dt)
+        self._sig_p = min(15.0, self._sig_p + self._sig_v * dt)
+        self._sig_yaw = min(0.6, self._sig_yaw + self.qyaw * dt)
+
+    # ---- correction -------------------------------------------------------------
+
+    def _capture_quat(self, sim_time_ns: int, q_now: Quat) -> Quat:
+        """Attitude at (or nearest to) the frame's capture time — rotating a
+        stale frame's detection with the current attitude is the dominant
+        latency error during yaw slews."""
+        best, best_dt = q_now, None
+        for t_ns, q in reversed(self._att_hist):
+            dt = abs(t_ns - sim_time_ns)
+            if best_dt is not None and dt > best_dt:
+                break                      # history is ordered; moving away now
+            best, best_dt = q, dt
+        return best
+
+    def _apply_detection(self, det: GateDetection, q_full: Quat) -> None:
+        rng = det.range_m
+        conf = min(max(det.confidence, 0.0), 1.0)
+
+        # Latency: the frame was captured before this loop tick; the innovation
+        # must compare against where the drone WAS, through the attitude it
+        # HAD. Guarded clamp keeps a timebase mismatch (unverified on the real
+        # sim) from exploding the position term.
+        lat = 0.0
+        q_cap = q_full
+        if self._t_us is not None and det.sim_time_ns:
+            raw = (self._t_us * 1000 - det.sim_time_ns) / 1e9
+            if -0.2 < raw < 0.5:
+                lat = min(max(raw, 0.0), self.latency_max_s)
+                q_cap = self._capture_quat(det.sim_time_ns, q_full)
+            else:
+                lat = 0.033
+        rel_world = _rot_body_to_world(q_cap, camera_vec_to_body(det.position_camera))
+        n_world = _rot_body_to_world(q_cap, camera_vec_to_body(det.normal_camera))
+        p_cap = [self._p[i] - self._v[i] * lat for i in range(3)]
+        g_meas = tuple(p_cap[i] + rel_world[i] for i in range(3))
+
+        anchor = self._anchor
+        if anchor is not None:
+            d = math.dist(g_meas, anchor.pos)
+            gate_tol = self.assoc_base_m + self.assoc_sigma * self._sig_p \
+                + self.assoc_frac * rng
+            if d < gate_tol:
+                self._correct(anchor, det, rel_world, n_world, p_cap, rng, conf)
+                return
+        self._feed_cluster(g_meas, n_world, rng, conf)
+
+    def _correct(self, anchor: _Anchor, det: GateDetection, rel_world: Vec3,
+                 n_world: Vec3, p_cap: list[float], rng: float, conf: float) -> None:
+        r = (self.meas_base_m + self.meas_frac * rng) * (2.0 - conf)
+        var_p, var_g, var_r = self._sig_p ** 2, anchor.sigma_m ** 2, r * r
+        s = var_p + var_g + var_r
+        kp, kg = var_p / s, var_g / s
+        zeta = [rel_world[i] - (anchor.pos[i] - p_cap[i]) for i in range(3)]
+
+        self._scale_update(det.square, rng)
+
+        gap = self.vel_gap_floor_s
+        if self._fix_t_us is not None and self._t_us is not None:
+            gap = max(gap, (self._t_us - self._fix_t_us) / 1e6)
+        v_step = [self.vel_gain * kp * z / gap for z in zeta]
+        v_norm = math.sqrt(sum(v * v for v in v_step))
+        if v_norm > self.vel_step_max:
+            v_step = [v * self.vel_step_max / v_norm for v in v_step]
+        for i in range(3):
+            self._p[i] -= kp * zeta[i]
+            self._v[i] -= v_step[i]
+            anchor.pos[i] += kg * zeta[i]
+        self._sig_p = max(0.05, self._sig_p * math.sqrt(max(1e-6, 1.0 - kp)))
+        anchor.sigma_m = max(0.05, anchor.sigma_m * math.sqrt(max(1e-6, 1.0 - kg)))
+        self._sig_v = max(0.05, self._sig_v * math.sqrt(max(0.25, 1.0 - kp)))
+
+        # Yaw from the gate-normal heading (gates are upright; skip degenerate
+        # near-vertical measurements). If our yaw is too large by delta, the
+        # measured normal appears rotated by +delta vs the anchored yaw.
+        n_h = math.hypot(n_world[0], n_world[1])
+        if n_h > 0.3:
+            yaw_meas = math.atan2(n_world[1], n_world[0])
+            r_yaw = self.yaw_meas_rad * (2.0 - conf) * (1.0 if det.gravity_aligned else 2.0)
+            var_yp, var_yg = self._sig_yaw ** 2, anchor.sigma_yaw ** 2
+            s_yaw = var_yp + var_yg + r_yaw * r_yaw
+            zeta_yaw = _wrap_pi(yaw_meas - anchor.yaw)
+            step = (var_yp / s_yaw) * zeta_yaw
+            step = min(max(step, -self.max_yaw_step), self.max_yaw_step)
+            self._yaw_off = _wrap_pi(self._yaw_off - step)
+            anchor.yaw = _wrap_pi(anchor.yaw + (var_yg / s_yaw) * zeta_yaw)
+            # Floors are asymmetric on purpose: the drone's yaw keeps drifting
+            # (gyro-only) so its gain must never collapse, while the anchor is
+            # a static gate whose yaw must stop adapting once averaged — a
+            # matching anchor floor would let persistent drone drift leak into
+            # the anchor and the pair would drift together.
+            self._sig_yaw = max(0.03, self._sig_yaw * math.sqrt(max(1e-6, 1.0 - var_yp / s_yaw)))
+            anchor.sigma_yaw = max(
+                0.01, anchor.sigma_yaw * math.sqrt(max(1e-6, 1.0 - var_yg / s_yaw)))
+
+        self._fix_t_us = self._t_us
+
+    def _scale_update(self, square: str, pnp_rng: float) -> None:
+        if self._t_us is None or self._anchor0 is None:
+            return
+        dr_rng = math.dist(self._p_dr, self._anchor0)
+        prev = self._prev_fix.get(square)
+        if prev is None:
+            self._prev_fix[square] = (self._t_us, pnp_rng, dr_rng)
+            return
+        t_prev, pnp_prev, dr_prev = prev
+        if (self._t_us - t_prev) / 1e6 > 0.6:
+            # Stale baseline (blackout in between): restart it.
+            self._prev_fix[square] = (self._t_us, pnp_rng, dr_rng)
+            return
+        # The baseline persists across fixes until enough dead-reckoned range
+        # change accumulates to rise above PnP noise (fixes arrive every ~33 ms
+        # — per-pair displacement would be centimetres).
+        d_imu = dr_rng - dr_prev
+        if abs(d_imu) < 0.05:
+            return
+        # Both deltas are range-to-a-fixed-point changes over the same window:
+        # the dead-reckoned one is metric-true (accelerometer), the PnP one
+        # carries the assumed gate size — their ratio is the size error.
+        d_pnp = pnp_rng - pnp_prev
+        self._scale_num[square] = self._scale_num.get(square, 0.0) + d_pnp * d_imu
+        self._scale_den[square] = self._scale_den.get(square, 0.0) + d_imu * d_imu
+        self._prev_fix[square] = (self._t_us, pnp_rng, dr_rng)
+
+    # ---- anchoring / handover ---------------------------------------------------
+
+    def _feed_cluster(self, g_meas: Vec3, n_world: Vec3, rng: float,
+                      conf: float) -> None:
+        if rng > self.anchor_range_max_m or conf < self.anchor_min_conf:
+            return
+        if self._t_us is None:
+            return
+        n_h = math.hypot(n_world[0], n_world[1])
+        nx, ny = (n_world[0] / n_h, n_world[1] / n_h) if n_h > 0.3 else (0.0, 0.0)
+        self._expire_clusters()
+        for c in self._clusters:
+            if math.dist(g_meas, c.mean()) < self.cluster_tol_m:
+                c.add(g_meas, nx, ny, self._t_us)
+                return
+        if len(self._clusters) >= 4:
+            self._clusters.remove(min(self._clusters, key=lambda c: c.last_t_us))
+        self._clusters.append(_Cluster(g_meas, nx, ny, self._t_us))
+
+    def _expire_clusters(self) -> None:
+        if self._t_us is None:
+            return
+        horizon = self._t_us - int(self.cluster_expiry_s * 1e6)
+        self._clusters = [c for c in self._clusters if c.last_t_us >= horizon]
+
+    def _try_anchor(self) -> None:
+        self._expire_clusters()
+        ready = [c for c in self._clusters if c.count >= self.anchor_min_frames]
+        if not ready:
+            return
+        if self._prev_plane is not None:
+            point, normal = self._prev_plane
+            beyond = [c for c in ready
+                      if sum((m - pt) * n for m, pt, n
+                             in zip(c.mean(), point, normal, strict=True)) > 0.0]
+            if beyond:
+                ready = beyond
+        best = max(ready, key=lambda c: c.count)
+        mean = best.mean()
+        yaw = math.atan2(best.ny, best.nx) if (best.nx or best.ny) else \
+            math.atan2(mean[1] - self._p[1], mean[0] - self._p[0])
+        rng = math.dist(mean, self._p)
+        r = self.meas_base_m + self.meas_frac * rng
+        self._anchor = _Anchor(
+            index=self._race_index or 0,
+            pos=list(mean),
+            yaw=yaw,
+            sigma_m=math.sqrt(self._sig_p ** 2 + r * r),
+            sigma_yaw=0.25,
+        )
+        self._clusters.remove(best)
+        # Rebase the dead-reckoned track for the scale check (§8.4).
+        self._p_dr = list(self._p)
+        self._v_dr = list(self._v)
+        self._anchor0 = list(mean)
+        self._prev_fix.clear()
+
+    def _handover(self, new_index: int) -> None:
+        self._race_index = new_index
+        if self._anchor is not None:
+            a = self._anchor
+            self._prev_plane = (tuple(a.pos), (math.cos(a.yaw), math.sin(a.yaw), 0.0))
+        self._anchor = None
+        self._prev_fix.clear()
+        self._try_anchor()

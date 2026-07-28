@@ -167,8 +167,57 @@ output maps phases to `sim_boot_time_ms`.
 3. Total gate count / course length (§5) — falls out of the first full flight
    if not shown in the UI.
 4. Absolute gate size (§2) — assumed 2.72 m outer / 1.5 m inner until the
-   Phase 3/4 scale check.
+   Phase 3/4 scale check. **The check is now built and validated offline (§9);
+   the real-sim measurement runs with the first Phase 7 flight.**
 5. Updated technical spec — still unpublished; plan2's resolution table stands.
+
+## 9. Phase 4 notes (2026-07-29, offline — measured on fake_sim v3, not the live sim)
+
+Dated here because plan2 assigns the §8.4 scale check to Phase 4 and these
+numbers set expectations for the first real flight.
+
+- **§8.4 scale-check method, built into `VisualInertialEstimator`**: between
+  consecutive accepted gate fixes, the PnP range change is regressed against a
+  DEAD-RECKONED range change (accel-only track, rebased at each anchoring —
+  the vision-corrected velocity must not be used, fixes drag it toward the
+  scaled velocity and the leak cancels the very factor being measured).
+  `scale_stats()` reports (ratio, weight) per square ("inner"/"outer"); ratio
+  = (actual gate size)/(assumed size). Offline validation: a deliberately
+  wrong detector size (1.8 m configured vs 1.5 m rendered) reads
+  1.20 ± 0.08 on a clean accelerate-then-cruise profile (unit test); across
+  full racing courses with turns the inner ratio scattered 0.85–1.04.
+  **Accuracy bound is attitude error**: a sustained tilt at near-hover |f|
+  sits inside the Mahony trust gate (the Phase 2 unobservable hole) and
+  G·eps pollutes the metric yardstick at ~0.17 m/s² per degree. For the real
+  measurement, fly one straight, constant-speed, dead-reckoned approach and
+  expect ~±10 % — enough to catch a wrong-square-class error (1.5 vs 2.72 or
+  a metric/foot mixup), not a 5 % trim.
+- **Through-gate vision blind zone ≈ 4.5 m**: with the 20° camera up-tilt, a
+  gate at drone height sits ~116 px below image centre in level flight, so
+  the aperture border-clips (Phase 3 correctly rejects it) once closer than
+  ~4.5 m — ~1.0–1.5 s open-loop into EVERY crossing at 3 m/s. Geometry, not
+  a render artifact; it will hold on the live sim. Crossing at constant speed
+  keeps the window short — braking inside it both lengthens it and tilts the
+  drone at near-hover |f|, feeding the attitude hole above (measured: braking
+  approaches roughly doubled the at-plane error).
+- **Full-course estimator error (fake_sim v3, 8 gates, 3 m/s crossings, one
+  1.5 s injected mid-leg blackout)**: gate-relative position error at every
+  gate plane 0.25–0.66 m (hard gate 0.75 m), fix age at the plane ~1.0 s.
+  The local frame's ABSOLUTE datum random-walks by design (yaw datum wandered
+  ~0.27 rad, common-mode z drifted ~0.05 m/s over 70 s) — gate-relative
+  quantities are what stay tight, which is what gate crossing and the Phase 5
+  planner consume.
+- **Machine-load sensitivity (measured on the dev machine)**: with ~40 %
+  background CPU load (Discord/Chrome/etc.), detector latency inflates from
+  p95 ≤ 26 ms to p95 ~43 ms — past the 33 ms frame period — and Phase 3's own
+  corpus latency regression fails on untouched code. Two estimator fixes keep
+  the course gate met under that load: correction latency is compensated from
+  `sim_time_ns` (clamp 0.3 s), and detections are rotated through the
+  CAPTURE-time attitude from a ~0.7 s history — rotating a 150 ms-stale frame
+  with the current attitude during a ~1 rad/s yaw slew misplaces a 10 m
+  relative vector by up to a metre, and was the dominant load-dependent error.
+  For Competitive attempts, run on a quiet machine anyway: the wall-clock
+  budget is real.
 
 ## VQ1 → VQ2 delta (summary)
 

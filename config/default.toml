@@ -79,6 +79,12 @@ max_seconds = 10.0
 # config is correct against both sims. The filter's remaining knobs (kp, ki,
 # accel_gate, bias_limit, bias_rate_max, max_dt, converged_after_s) all have
 # code defaults — see src/aigp/estimation/attitude.py.
+# VisualInertialEstimator shares this section and reads the same gyro_signs;
+# its own knobs are all `vio_`-prefixed with code defaults (propagation noise
+# vio_qa/vio_qyaw, measurement noise vio_meas_*/vio_yaw_meas_rad, velocity
+# blend vio_vel_*, association gate vio_assoc_*, anchoring vio_anchor_*/
+# vio_cluster_expiry_s, staleness vio_imu_stale_s, latency vio_latency_max_s)
+# — see src/aigp/estimation/vio.py.
 gyro_signs = [-1.0, -1.0, -1.0]
 
 [planning]

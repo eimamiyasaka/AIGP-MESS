@@ -1,0 +1,390 @@
+"""VisualInertialEstimator (VQ2 Phase 4) — unit tests on synthetic streams.
+
+Black-box through the Estimator protocol: hand-built VehicleState snapshots
+(IMU at 100 Hz) and hand-built GateDetection objects computed from a known
+true pose, so every scenario has exact ground truth without a sim process.
+The full-course hard gate (0.75 m at every gate plane on fake_sim --camera)
+lives in test_vio_full_course.py; this file proves the mechanisms:
+
+  * IMU-only propagation: near-zero drift on clean hover, sigma/fix-age
+    exposure growing without fixes, vision gaps never flag `stale`;
+  * anchoring needs consistent sightings (never a single frame);
+  * a vision blackout with an IMU bias drifts the estimate and the next
+    fixes close the error (position AND velocity);
+  * yaw drift is corrected from gate sightings (gyro-only yaw is relative);
+  * the E-decoy (far, low-confidence, off the predicted gate) is rejected by
+    the innovation gate and can never yank the estimate or become an anchor;
+  * look-through detections of the NEXT gate accumulate while anchored and
+    promote instantly on the active_gate_index handover;
+  * the §8.4 scale check recovers a deliberately wrong assumed gate size;
+  * DetectionRelay: doubled frames run the detector once, drain() hands every
+    detection to the loop exactly once, buffer stays bounded.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from aigp.estimation import VisualInertialEstimator
+from aigp.estimation.vio import _rot_body_to_world
+from aigp.perception import GateDetection, body_vec_to_camera
+from aigp.pipeline import DetectionRelay
+from aigp.state.vehicle_state import RaceStatus, VehicleState
+
+G = 9.81
+IMU_DT_US = 10_000              # 100 Hz
+LEVEL_ACCEL = (0.0, 0.0, -G)    # specific force at level hover
+
+
+def _quat_conj(q):
+    return (q[0], -q[1], -q[2], -q[3])
+
+
+def _rot_world_to_body(q, v):
+    return _rot_body_to_world(_quat_conj(q), v)
+
+
+def _snap(t_us, accel=LEVEL_ACCEL, gyro=(0.0, 0.0, 0.0), gate_index=0):
+    return VehicleState(
+        imu_accel=accel, imu_gyro=gyro, imu_time_us=t_us,
+        race_status=RaceStatus(active_gate_index=gate_index),
+    )
+
+
+def _detection(p_true, q_true, gate_c, gate_n, frame_id, t_us, *,
+               conf=0.8, square="inner", scale=1.0):
+    """A GateDetection consistent with the TRUE pose (optionally range-scaled,
+    emulating a wrong assumed gate size)."""
+    rel_w = tuple(g - p for g, p in zip(gate_c, p_true, strict=True))
+    rel_b = _rot_world_to_body(q_true, rel_w)
+    rel_c = tuple(scale * c for c in body_vec_to_camera(rel_b))
+    n_c = body_vec_to_camera(_rot_world_to_body(q_true, gate_n))
+    return GateDetection(
+        corners_px=((0, 0), (1, 0), (1, 1), (0, 1)), centre_px=(320.0, 180.0),
+        position_camera=rel_c, quat_gate_camera=(1.0, 0.0, 0.0, 0.0),
+        normal_camera=n_c, side_px=48.0,
+        range_m=math.sqrt(sum(c * c for c in rel_c)),
+        reproj_err_px=0.5, confidence=conf, square=square, gravity_aligned=True,
+        frame_id=frame_id, sim_time_ns=t_us * 1000,
+    )
+
+
+class _Feeder:
+    """Drives a VIO with synthetic IMU (100 Hz) and optional detections."""
+
+    def __init__(self, params=None):
+        self.vio = VisualInertialEstimator(dict(params or {}))
+        self.t_us = 1_000_000
+        self.frame_id = 0
+        self.est = None
+
+    def run(self, seconds, *, accel=LEVEL_ACCEL, gyro=(0.0, 0.0, 0.0),
+            gate_index=0, detect=None, det_every=3):
+        """detect: callable(p_true_placeholder...) -> list[GateDetection] built
+        by the caller per step, or None. Returns the last estimate."""
+        steps = int(round(seconds * 1e6 / IMU_DT_US))
+        for i in range(steps):
+            self.t_us += IMU_DT_US
+            dets = []
+            if detect is not None and i % det_every == 0:
+                self.frame_id += 1
+                dets = detect(self.frame_id, self.t_us)
+            self.est = self.vio.update(_snap(self.t_us, accel, gyro, gate_index), dets)
+        return self.est
+
+
+GATE0_C = (10.0, 0.0, 0.0)
+GATE0_N = (1.0, 0.0, 0.0)
+Q_LEVEL = (1.0, 0.0, 0.0, 0.0)
+
+
+def _gate0_detect(p_true=(0.0, 0.0, 0.0), q_true=Q_LEVEL, **kw):
+    def detect(fid, t_us):
+        return [_detection(p_true, q_true, GATE0_C, GATE0_N, fid, t_us, **kw)]
+    return detect
+
+
+# ---- propagation / staleness exposure -------------------------------------------
+
+
+def test_converges_then_holds_clean_hover():
+    f = _Feeder()
+    est = f.run(1.5)
+    assert not est.stale, "converged level hover must not be stale"
+    assert est.fix_age_s is None, "no fix ever accepted -> fix_age None"
+    est = f.run(4.0)
+    assert math.dist(est.position, (0, 0, 0)) < 0.02, \
+        f"clean hover IMU must not drift: {est.position}"
+    assert est.gate_position is None and est.gate_index is None
+
+
+def test_sigma_grows_without_fixes_and_vision_gap_is_not_stale():
+    f = _Feeder()
+    e1 = f.run(1.5)
+    e2 = f.run(3.0)
+    assert e2.position_sigma_m > e1.position_sigma_m > 0.0, \
+        "drift uncertainty must grow while vision-blind"
+    assert not e2.stale and e2.stale_sources == (), \
+        "a vision gap must NEVER set stale (controller would zero-rate mid-gate)"
+
+
+def test_pre_convergence_is_stale():
+    f = _Feeder()
+    est = f.run(0.3)
+    assert est.stale and est.stale_sources in (("imu",), ("attitude",))
+
+
+def test_dead_imu_stream_goes_stale(monkeypatch):
+    """A dead IMU stream must trip `stale` (controller zero-rates at hover).
+    The snapshot's imu_time_us cannot detect it — it freezes together with the
+    filter — so staleness is wall-clock since the last NEW sample."""
+    import time as time_mod
+    f = _Feeder()
+    f.run(1.5)
+    frozen = _snap(f.t_us)               # imu_time_us stops advancing
+    assert not f.vio.update(frozen, []).stale
+    fake_t = [time_mod.monotonic() + 1.0]
+    monkeypatch.setattr(time_mod, "monotonic", lambda: fake_t[0])
+    est = f.vio.update(frozen, [])
+    assert est.stale and est.stale_sources == ("imu",)
+
+
+# ---- anchoring ------------------------------------------------------------------
+
+
+def test_single_sighting_does_not_anchor_but_consistent_ones_do():
+    f = _Feeder()
+    f.run(1.5)
+    # One frame only: must not anchor.
+    det = _gate0_detect()
+    f.frame_id += 1
+    est = f.vio.update(_snap(f.t_us + IMU_DT_US, LEVEL_ACCEL),
+                       det(f.frame_id, f.t_us + IMU_DT_US))
+    assert est.gate_position is None, "a single sighting must never anchor"
+    # A few consistent frames: anchors on the true gate.
+    est = f.run(0.5, detect=det)
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, GATE0_C) < 0.3, est.gate_position
+    assert est.gate_index == 0
+    assert est.fix_age_s is not None and est.fix_age_s < 0.2
+
+
+def test_fix_shrinks_sigma_and_resets_fix_age():
+    f = _Feeder()
+    f.run(1.5)
+    blind = f.run(2.0).position_sigma_m
+    est = f.run(1.0, detect=_gate0_detect())
+    assert est.position_sigma_m < blind * 0.5, "fixes must shrink sigma"
+    assert est.fix_age_s < 0.2
+
+
+# ---- blackout -> drift -> re-fix closes the error -------------------------------
+
+
+def test_blackout_drift_closed_by_refix():
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchored, tight
+    # 2 s blackout with a small vertical accel bias (inside the trust gate, so
+    # the attitude filter keeps trusting it): pure-IMU drift accumulates.
+    est = f.run(2.0, accel=(0.0, 0.0, -G + 0.15))
+    assert abs(est.position[2]) > 0.15, f"bias must drift the estimate: {est.position}"
+    assert est.fix_age_s > 1.5
+    drifted_sigma = est.position_sigma_m
+    # Fixes resume: position AND velocity error must close.
+    est = f.run(2.0, detect=_gate0_detect())
+    assert math.dist(est.position, (0, 0, 0)) < 0.12, \
+        f"re-fix did not close position error: {est.position}"
+    assert math.sqrt(sum(v * v for v in est.velocity)) < 0.12, \
+        f"re-fix did not arrest velocity drift: {est.velocity}"
+    assert est.position_sigma_m < drifted_sigma
+    assert est.fix_age_s < 0.2
+
+
+# ---- yaw correction -------------------------------------------------------------
+
+
+def test_yaw_drift_corrected_by_gate_sightings():
+    drift = 0.02  # rad/s of uncorrectable yaw gyro drift (no magnetometer)
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor with yaw still good
+    est = f.run(10.0, gyro=(0.0, 0.0, drift), detect=_gate0_detect())
+    # Raw gyro yaw integrated ~0.2 rad; the sightings must hold it well under.
+    assert abs(est.attitude_rpy[2]) < 0.08, \
+        f"yaw error not bounded by gate fixes: {est.attitude_rpy[2]:.3f} rad"
+
+
+def test_yaw_uncorrected_drifts_for_contrast():
+    drift = 0.02
+    f = _Feeder()
+    f.run(1.5)
+    est = f.run(10.0, gyro=(0.0, 0.0, drift))
+    assert abs(est.attitude_rpy[2]) > 0.15, \
+        "sanity: without sightings the same drift must show up in yaw"
+
+
+# ---- the E-decoy ----------------------------------------------------------------
+
+DECOY_C = (30.0, 8.0, 0.0)
+DECOY_N = (1.0, 0.0, 0.0)
+
+
+def _decoy_detect(fid, t_us):
+    return [_detection((0.0, 0.0, 0.0), Q_LEVEL, DECOY_C, DECOY_N, fid, t_us,
+                       conf=0.10)]
+
+
+def test_decoy_never_anchors_and_never_yanks_the_estimate():
+    f = _Feeder()
+    f.run(1.5)
+    # Decoy-only world: it must never become the anchor (range + confidence).
+    est = f.run(1.5, detect=_decoy_detect)
+    assert est.gate_position is None, "the 30 m low-confidence decoy anchored"
+    # Anchor on the real gate, then feed the decoy alongside: the innovation
+    # gate must reject it — position cannot move toward the decoy.
+    f.run(1.0, detect=_gate0_detect())
+
+    def mixed(fid, t_us):
+        return _gate0_detect()(fid, t_us) + _decoy_detect(fid, t_us)
+
+    est = f.run(2.0, detect=mixed)
+    assert math.dist(est.position, (0, 0, 0)) < 0.1, \
+        f"decoy yanked the estimate: {est.position}"
+    assert math.dist(est.gate_position, GATE0_C) < 0.4, \
+        f"decoy corrupted the anchor: {est.gate_position}"
+    # Decoy-only after anchoring: no accepted fixes, so fix age must grow —
+    # proof it was rejected rather than silently absorbed.
+    est = f.run(1.0, detect=_decoy_detect)
+    assert est.fix_age_s > 0.8
+
+
+# ---- look-through handover ------------------------------------------------------
+
+GATE1_C = (20.0, 5.0, 0.0)
+GATE1_N = (0.9701425, 0.2425356, 0.0)   # unit, toward next leg
+
+
+def test_look_through_candidate_promotes_on_index_increment():
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())
+
+    def both(fid, t_us):
+        return (_gate0_detect()(fid, t_us)
+                + [_detection((0.0, 0.0, 0.0), Q_LEVEL, GATE1_C, GATE1_N,
+                              fid, t_us, conf=0.5)])
+
+    est = f.run(1.0, detect=both)
+    # Look-through sightings must not perturb the current-gate estimate.
+    assert math.dist(est.position, (0, 0, 0)) < 0.1
+    assert math.dist(est.gate_position, GATE0_C) < 0.4
+
+    # Authoritative pass confirmation arrives: the candidate promotes at once.
+    est = f.run(0.1, gate_index=1)
+    assert est.gate_index == 1
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, GATE1_C) < 0.6, est.gate_position
+
+    # And corrections continue against the new anchor through a blackout.
+    f.run(1.0)                                     # through-gate blackout
+    est = f.run(1.5, detect=lambda fid, t_us: [
+        _detection((0.0, 0.0, 0.0), Q_LEVEL, GATE1_C, GATE1_N, fid, t_us, conf=0.7)])
+    assert est.fix_age_s < 0.2
+    assert math.dist(est.position, (0, 0, 0)) < 0.15
+
+
+# ---- §8.4 scale check -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.2])
+def test_scale_check_recovers_range_scale(scale):
+    """A wrong assumed gate size scales every PnP range; the dead-reckoned
+    comparison must measure the factor instead of silently absorbing it.
+
+    The motion profile matters: acceleration hard enough to fall OUTSIDE the
+    attitude filter's trust gate (like a real launch), then a steady cruise.
+    A sustained gentle push INSIDE the gate is the filter's documented
+    unobservable hole — it tilts the attitude estimate and G*eps pollutes the
+    dead-reckoned yardstick (that error budget is what bounds the method's
+    accuracy on the real sim; recorded in sim_findings2 §8.4)."""
+    f = _Feeder()
+    f.run(1.5)
+
+    p = [0.0, 0.0, 0.0]
+    v = [0.0, 0.0, 0.0]
+
+    def advance(seconds, ax):
+        steps = int(round(seconds * 1e6 / IMU_DT_US))
+        for i in range(steps):
+            f.t_us += IMU_DT_US
+            dt = IMU_DT_US / 1e6
+            v[0] += ax * dt
+            p[0] += v[0] * dt
+            dets = []
+            if i % 3 == 0:
+                f.frame_id += 1
+                dets = [_detection(tuple(p), Q_LEVEL, (12.0, 0.0, 0.0), GATE0_N,
+                                   f.frame_id, f.t_us, scale=scale)]
+            f.est = f.vio.update(_snap(f.t_us, (ax, 0.0, -G)), dets)
+
+    advance(0.4, 3.0)   # |a| ~ 10.3: untrusted, attitude untouched
+    advance(4.0, 0.0)   # cruise at 1.2 m/s
+    stats = f.vio.scale_stats()
+    assert "inner" in stats, "no scale pairs accumulated during the approach"
+    ratio, weight = stats["inner"]
+    assert weight > 0.1, f"not enough range change to trust the ratio: {weight}"
+    assert ratio == pytest.approx(scale, abs=0.08), \
+        f"scale check must read ~{scale}: got {ratio:.3f}"
+
+
+# ---- DetectionRelay (pipeline plumbing) -----------------------------------------
+
+
+class _CountingPerception:
+    def __init__(self):
+        self.calls: list[int] = []
+
+    def process_frame(self, frame_id, image, sim_time_ns, state):
+        self.calls.append(frame_id)
+        return [_detection((0.0, 0.0, 0.0), Q_LEVEL, GATE0_C, GATE0_N,
+                           frame_id, sim_time_ns // 1000)]
+
+
+def test_relay_dedupes_doubled_frames_and_drains_once():
+    per = _CountingPerception()
+    relay = DetectionRelay(per)
+    snap = _snap(1_000_000)
+    # The measured stream: every frame transmitted (and reassembled) twice,
+    # plus an out-of-order straggler duplicate.
+    for fid in (7, 7, 8, 8, 7):
+        relay.process(fid, None, fid * 1000, snap)
+    assert per.calls == [7, 8], f"detector must run once per unique frame: {per.calls}"
+
+    dets = relay.drain()
+    assert [d.frame_id for d in dets] == [7, 8]
+    assert relay.drain() == [], "drain must hand over each detection exactly once"
+
+
+def test_relay_buffer_is_bounded():
+    per = _CountingPerception()
+    relay = DetectionRelay(per, max_frames=4)
+    snap = _snap(1_000_000)
+    for fid in range(20):
+        relay.process(fid, None, fid * 1000, snap)
+    dets = relay.drain()
+    assert len(dets) == 4, "a stalled loop must drop oldest frames, not back up"
+    assert [d.frame_id for d in dets] == [16, 17, 18, 19]
+
+
+def test_relay_survives_frame_id_reset():
+    per = _CountingPerception()
+    relay = DetectionRelay(per)
+    snap = _snap(1_000_000)
+    for fid in (100, 100, 101, 101):
+        relay.process(fid, None, fid * 1000, snap)
+    for fid in (0, 0, 1, 1):   # sim restart: ids start over
+        relay.process(fid, None, fid * 1000, snap)
+    assert per.calls == [100, 101, 0, 1]
