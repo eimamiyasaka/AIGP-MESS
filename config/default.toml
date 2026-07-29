@@ -123,7 +123,10 @@ gyro_signs = [-1.0, -1.0, -1.0]
 # crossing_speed 3.0 — the Phase 5 conservative rung; Phase 8 raises them),
 # vision-health throttling (fix_age_slow_s/sigma_slow_m + the fix_timeout_s
 # give-up), anchor-gap policy (coast_timeout_s/scan_delay_s/scan_rate),
-# miss handling (miss_grace_s/miss_retries/retry_speed_factor), and takeoff.
+# miss handling (miss_grace_s/miss_retries/retry_speed_factor), takeoff, and
+# the approach-from-below shape (approach_below_m/floor_margin_m/
+# vertical_gain/vertical_speed_max — the 20° camera up-tilt bottom-clips a
+# level approach from ~7-8 m out, measured live, sim_findings2 §12).
 hover_x = 0.0
 hover_y = 0.0
 hover_z = -2.0

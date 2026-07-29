@@ -140,6 +140,23 @@ class GateRelativePlanner:
         # Yaw policy: face the centre until this close (horizontal), then the
         # gate normal.
         self.yaw_face_gate_m = float(cfg.get("yaw_face_gate_m", 2.5))
+        # Approach-from-below (first live runs, sim_findings2 §12): with the
+        # camera's 20° up-tilt, a drone level with or above the gate centre
+        # bottom-clips the aperture from ~7-8 m out — the measured fix
+        # droughts behind both live crashes. The APPROACH aim therefore sits
+        # below the gate centre (the up-tilt then works FOR us; blind zone
+        # shrinks to ~3 m), clamped to floor_margin_m above local-origin
+        # (pad) level for low gates — the real gate 0 centre is ~0.65 m up.
+        # The THROUGH aim stays at centre: the climb happens from the switch,
+        # finishing ~2 m before the plane at the default gains.
+        self.approach_below_m = float(cfg.get("approach_below_m", 0.8))
+        self.floor_margin_m = float(cfg.get("floor_margin_m", 0.35))
+        # Vertical-priority velocity shaping: without it the straight-line
+        # velocity split converges z only at the aim, so the drone spends the
+        # whole leg high and blind. vz = vertical_gain * dz (capped), the
+        # horizontal components carry the remaining speed budget.
+        self.vertical_gain = float(cfg.get("vertical_gain", 1.5))       # [1/s]
+        self.vertical_speed_max = float(cfg.get("vertical_speed_max", 1.2))
 
         self.state = TAKEOFF
         self.abort_reason: str | None = None
@@ -271,6 +288,10 @@ class GateRelativePlanner:
         if d < -self.switch_distance_m:
             aim = tuple(gi - self.approach_offset_m * ni
                         for gi, ni in zip(g, n, strict=True))
+            # Approach BELOW the gate line (constructor comment): larger NED z
+            # is lower; never below floor_margin_m above pad level.
+            aim = (aim[0], aim[1],
+                   min(aim[2] + self.approach_below_m, -self.floor_margin_m))
             speed = self._health_speed(est, max(self.min_speed,
                                                self.cruise_speed * scale))
         else:
@@ -279,7 +300,7 @@ class GateRelativePlanner:
                         for gi, ni in zip(g, n, strict=True))
             speed = max(self.min_speed, self.crossing_speed * scale)
 
-        vel = self._vel_towards(p, aim, speed)
+        vel = self._vel_towards_zfirst(p, aim, speed)
         return Setpoint(position=aim, yaw=self._pursue_yaw(p, g, n),
                         max_speed=speed, velocity=vel)
 
@@ -377,6 +398,23 @@ class GateRelativePlanner:
         if dist < 1e-6:
             return (0.0, 0.0, 0.0)
         return (dx[0] * speed / dist, dx[1] * speed / dist, dx[2] * speed / dist)
+
+    def _vel_towards_zfirst(self, p: Vec3, aim: tuple[float, ...],
+                            speed: float) -> Vec3:
+        """Velocity toward ``aim`` with vertical error converged FIRST: a
+        proportional (capped) vz, horizontal filling the remaining speed
+        budget. The straight-line split reaches the aim's altitude only AT
+        the aim — which kept the live drone high and camera-blind for the
+        whole leg (sim_findings2 §12)."""
+        dz = aim[2] - p[2]
+        vz_cap = min(self.vertical_speed_max, speed)
+        vz = max(-vz_cap, min(vz_cap, self.vertical_gain * dz))
+        dh = (aim[0] - p[0], aim[1] - p[1])
+        dist_h = math.hypot(dh[0], dh[1])
+        h_budget = math.sqrt(max(speed * speed - vz * vz, 0.0))
+        if dist_h < 1e-6:
+            return (0.0, 0.0, vz)
+        return (dh[0] * h_budget / dist_h, dh[1] * h_budget / dist_h, vz)
 
     def _pursue_yaw(self, p: Vec3, g: Vec3, n: Vec3) -> float:
         dx, dy = g[0] - p[0], g[1] - p[1]

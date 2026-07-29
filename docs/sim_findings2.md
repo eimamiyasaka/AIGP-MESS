@@ -375,6 +375,46 @@ facts:
   protocol all matched the §6 measurements — the mission's bringup/hold
   logic transferred unchanged.
 
+**Attempts 2–3 (same day, `runs/20260729T114148Z` + `runs/20260729T114221Z`,
+with the trace + frames + scale_check live). Both crashed; the instruments
+found the causes:**
+
+- **The 20° camera up-tilt bottom-clips a level-height approach from ~7–8 m
+  out.** Measured twice in the traces (fix age growing monotonically from
+  ~7 m range while ~0.5–1 m above gate centre) and CONFIRMED in the saved
+  frames: the gate sits cut off at the bottom image edge, aperture ring
+  incomplete, inner path blind. The geometry: at 7.5 m range, 0.55 m above
+  centre, the gate needs 9.9° of below-axis view and the tilt leaves 9.4°.
+  Blind approach → run 1 crossed its estimated plane uncounted (miss →
+  search → the §10 blind drift, ending in a 17 m/s wall strike); run 2
+  struck gate 3 on a leg that went blind right after handover. Fix (planner,
+  validated offline): the APPROACH aim sits `approach_below_m` (0.8) below
+  the centre — below the gate line the tilt works FOR the camera — clamped
+  `floor_margin_m` above pad level, with vertical-priority velocity shaping
+  (`vertical_gain`/`vertical_speed_max`) so the drone is under the line
+  early in the leg, climbing through the centre from the switch.
+- **The real course's gate 0 is LOW and close: centre ~0.65 m above pad
+  level, ~10.7 m range** (anchor, repeatedly consistent across both runs).
+  Fake_sim's 2–3.5 m-high gates never exercised the low-gate case.
+- **The real gate portal is ~2x the VQ1 outer assumption.** §8.4 scale
+  regression: inner ratio 1.028 (weight 6.6) — the 1.5 m aperture is right;
+  outer ratio 0.509 (weight 6.9) → real outer ≈ 5.35 m (banner-topped, wide
+  checkered columns — visible in the frames). Consequences: outer PnP
+  ranges were ~2x wrong, and the detector's ring window (0.30–0.75 around
+  the assumed 0.55 ratio) EXCLUDED genuine inner/outer pairs (real ratio
+  ~0.28). `config/real3391.toml` carries the corrected `gate_outer_m = 5.35`
+  + recentred window (PROVISIONAL — one run, weight ~7; re-check the
+  scale_check every flight).
+- **Short legs exist: gate 2 → gate 3 is ~7.7 m** (anchor-to-anchor). With
+  the old blind-from-8-m geometry that whole leg was blind; even with the
+  below-approach it is mostly switch/blind-zone — expect open-loop-ish
+  crossings there and mind it in the Phase 8 speed ladder.
+- **Post-collision the estimator is garbage by design** — crash accels
+  integrate into 17–26 m/s velocity estimates and the position rockets away
+  (est. −51 m in 4 s while tumbling). Decision (owner call): no investment
+  in post-hit recovery — clean gates are the goal; the mission's budgeted
+  stops handle the aftermath.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

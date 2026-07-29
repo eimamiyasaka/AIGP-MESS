@@ -109,15 +109,38 @@ def test_search_rebase_hold_point_on_estimate_jump():
 # ---- pursuit geometry -----------------------------------------------------------
 
 
-def test_far_approach_aims_at_approach_point():
+def test_far_approach_aims_at_approach_point_below_the_gate_line():
+    """The approach aim sits approach_below_m UNDER the centre (the 20°
+    camera up-tilt bottom-clips a level approach from ~7-8 m — the measured
+    cause of both live crashes, sim_findings2 §12), and the vertical error
+    converges first (capped vz, horizontal takes the rest of the budget)."""
     t = [0.0]
     p = _flying(t, _est((0.0, 0.0, -2.0)))
     sp = p.next_setpoint(_est((0.0, 0.0, -2.0)), _vs())
-    assert sp.position == pytest.approx((16.0, 0.0, -2.0))  # centre - 4*normal
+    assert sp.position == pytest.approx((16.0, 0.0, -1.2))  # centre-4n, 0.8 low
     assert sp.velocity is not None
-    assert sp.velocity[0] == pytest.approx(3.0)             # cruise, straight in
+    assert sp.velocity[2] == pytest.approx(1.2)             # descend at the cap
     assert sp.velocity[1] == pytest.approx(0.0)
     assert _speed(sp) == pytest.approx(3.0)
+
+
+def test_approach_at_target_altitude_flies_level_at_full_speed():
+    t = [0.0]
+    p = _flying(t, _est((0.0, 0.0, -2.0)))
+    sp = p.next_setpoint(_est((2.0, 0.0, -1.2)), _vs())     # already 0.8 low
+    assert sp.velocity is not None
+    assert sp.velocity[2] == pytest.approx(0.0)
+    assert sp.velocity[0] == pytest.approx(3.0)
+
+
+def test_low_gate_approach_clamps_to_the_floor_margin():
+    """The real gate 0 centre is ~0.65 m above pad level: centre + 0.8 m
+    below would be underground. Clamp to floor_margin_m above local origin."""
+    t = [0.0]
+    low_gate = (10.7, 0.0, -0.65)
+    p = _flying(t, _est((0.0, 0.0, -1.5), gate=low_gate))
+    sp = p.next_setpoint(_est((0.0, 0.0, -1.5), gate=low_gate), _vs())
+    assert sp.position[2] == pytest.approx(-0.35)           # not -0.65+0.8=+0.15
 
 
 def test_off_axis_approach_aligns_with_gate_axis_first():
@@ -127,7 +150,7 @@ def test_off_axis_approach_aligns_with_gate_axis_first():
     t = [0.0]
     p = _flying(t, _est((0.0, 10.0, -2.0)))
     sp = p.next_setpoint(_est((0.0, 10.0, -2.0)), _vs())
-    assert sp.position == pytest.approx((16.0, 0.0, -2.0))
+    assert sp.position == pytest.approx((16.0, 0.0, -1.2))
     assert sp.velocity is not None and sp.velocity[1] < -1.0
     # Camera on the gate: yaw faces the centre, not the flight direction.
     assert sp.yaw == pytest.approx(math.atan2(-10.0, 20.0))
