@@ -33,13 +33,37 @@ log = logging.getLogger(__name__)
 __all__ = ["run_vq2"]
 
 
+class _FrameSavingPerception:
+    """Debug wrapper: save every unique frame (the relay de-duplicates before
+    us) in the probe corpus format ``frame_<id>_<sim_time_ns>.jpg`` — the
+    same layout ``tools/eval_perception.py`` consumes — then delegate. Only
+    called from the single vision thread, so no locking. Training-run
+    diagnosis only; the disk cost is ~1 MB/s."""
+
+    def __init__(self, inner, out_dir: Path) -> None:
+        import cv2
+        self._cv2 = cv2
+        self._inner = inner
+        self._dir = Path(out_dir)
+        self._dir.mkdir(parents=True, exist_ok=True)
+
+    def process_frame(self, frame_id, image, sim_time_ns, state):
+        self._cv2.imwrite(
+            str(self._dir / f"frame_{frame_id:08d}_{sim_time_ns}.jpg"), image)
+        return self._inner.process_frame(frame_id, image, sim_time_ns, state)
+
+
 def run_vq2(config_path: Path, *, mode: str | None = None,
-            reset_first: bool = False) -> Path:
+            reset_first: bool = False,
+            save_frames: Path | None = None) -> Path:
     """Fly the VQ2 course once. Returns the run directory (with summary.json).
 
     ``mode`` overrides the config's ``[mission] mode``; ``reset_first`` sends
     ``MAVLINK_CMD_SIM_RESET`` once the link is up (Training only — raises in
     Competitive) to restart the countdown on our own connection.
+    ``save_frames`` (Training only, same rationale) writes every unique
+    camera frame to that directory in the probe corpus format for post-run
+    perception diagnosis.
     """
     config_path = Path(config_path)
     cfg = load_config(config_path)
@@ -49,12 +73,15 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
     planner = GateRelativePlanner(dict(cfg.planning))
     controller = CascadeRateController(dict(cfg.control))
     mission = VQ2Mission(dict(cfg.mission_dict), planner=planner,
-                         controller=controller, mode=mode)
+                         controller=controller, estimator=vio, mode=mode)
 
-    if reset_first and mission.mode != TRAINING:
+    if (reset_first or save_frames is not None) and mission.mode != TRAINING:
         raise ValueError(
-            "sim reset is a Training-only tool and is locked out in "
-            f"Competitive mode (mode={mission.mode!r})")
+            "sim resets and frame capture are Training-only tools and are "
+            f"locked out in Competitive mode (mode={mission.mode!r})")
+
+    perception = detector if save_frames is None else \
+        _FrameSavingPerception(detector, save_frames)
 
     def _reset(bridge) -> None:
         log.info("training mode: resetting the sim for a clean race start")
@@ -62,7 +89,7 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
 
     return run_pipeline(
         config_path,
-        perception=detector,
+        perception=perception,
         estimator=vio,
         planner=MissionGatedPlanner(planner, mission),
         controller=controller,

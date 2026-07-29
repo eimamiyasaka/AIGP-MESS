@@ -336,6 +336,45 @@ Measured while making `VQ2Mission` + `tools/run_vq2.py` fly end-to-end through
   is the realistic one and behaves); if Phase 7 ever holds through a countdown
   with the drone rotated off its anchor-acquisition attitude, re-check.
 
+## 12. First live run notes (2026-07-29, LIVE `AIGP_3391` — Training, `runs/20260729T112147Z`)
+
+The first real Phase 7 attempt: reset → bringup anchored from the pad →
+clean hold/launch → **gate 1 in 6.21 s race time** (faster than every
+fake_sim gate-0 split) → struck the LEFT bar of gate 2 → tumbled → fell to
+terrain → mission stopped `link_loss`. One gate, one crash, several measured
+facts:
+
+- **HIGHRES_IMU stops selectively after a terminal crash.** At t+34.1 s the
+  IMU stream ceased COMPLETELY while `ACTUATOR_OUTPUT_STATUS` (92 Hz),
+  heartbeat, timesync and race status all kept flowing to the end. The link
+  is fine; the sim just stops exporting the IMU. Consequence: on 3391,
+  `link_loss` (stale-IMU budget) doubles as the crash detector — do not
+  "fix" a link_loss stop that follows a threat-2 hit.
+- **Crash sequence, from the bundle:** threat-2 at t+22.0 (impulse 2.3
+  kg·m/s, `altitude_minimum_delta` 5.5) = the gate-2 bar strike; threat-2 at
+  t+27.2 (impulse 3.5, `altitude_minimum_delta` **23.5**) = the terrain
+  impact after falling off the course shelf (~19 m pad elevation, §5).
+  Neither impulse is destructive by itself (VQ1 measured 34 survivable); the
+  tumble + fall is what ends the flight. Vision died in the tumble (planner
+  search at t+28), IMU at t+34.
+- **The gate-2 lateral error is UNDIAGNOSED — the bundle couldn't answer.**
+  Candidates: assumed-gate-size scale error (§8.4, still unverified),
+  real-camera estimator error at the plane (fake_sim's validated 0.25–0.66 m
+  is an ideal-projective floor), or turn-geometry corner-cutting. The bundle
+  recorded every MAVLink byte but nothing the estimator believed, no
+  `scale_stats()`, no frames. Fixed in code the same day: `scale_check` in
+  summary.json, a 2 Hz estimator/planner trace in run.log
+  (`trace_interval_s`), and `run_vq2 --save-frames DIR` (Training-only, probe
+  corpus format). **Do not fly attempt 2 without reading the scale_check.**
+- **Roll-axis jank on the gate-1 leg:** command trace shows ±0.9 rad/s roll-
+  rate swings at ~1 Hz around t+10–11.5, decaying — the velocity PI-D
+  underdamped against real-camera velocity-estimate noise. Tune only AFTER
+  the scale question is settled: a scale error corrupts the velocity blend
+  and could itself be the oscillation.
+- Live race-status cadence, countdown timing, auto-arm, and the start
+  protocol all matched the §6 measurements — the mission's bringup/hold
+  logic transferred unchanged.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

@@ -110,11 +110,12 @@ class VQ2Mission:
     suppress_arm = True  # the sim auto-arms; send nothing we don't have to
 
     def __init__(self, config: dict | None = None, *, planner: Planner,
-                 controller=None, mode: str | None = None,
+                 controller=None, estimator=None, mode: str | None = None,
                  clock: Callable[[], float] = time.monotonic) -> None:
         cfg = dict(config or {})
         self._planner = planner        # needs .state / .abort_reason / .misses
         self._controller = controller  # optional .reset()
+        self._estimator = estimator    # optional .scale_stats() -> summary
         self._clock = clock
 
         self.mode = str(mode if mode is not None else cfg.get("mode", TRAINING))
@@ -134,6 +135,11 @@ class VQ2Mission:
             cfg.get("dsq_prestart_gyro_rad_s", 0.15))
         self.dsq_prestart_accel_ms2 = float(
             cfg.get("dsq_prestart_accel_ms2", 1.5))
+        # Estimator/planner health trace into run.log (0 disables). Added
+        # after the first live run (sim_findings2 §12): the bundle recorded
+        # every MAVLink byte but nothing about what the ESTIMATOR believed,
+        # which left the gate-2 bar strike undiagnosable.
+        self.trace_interval_s = float(cfg.get("trace_interval_s", 0.5))
 
         self.phase = BRINGUP
         self._stop_reason: str | None = None
@@ -149,6 +155,7 @@ class VQ2Mission:
         self._finish_sp: Setpoint | None = None
         self._prestart_motion = False       # IMU saw motion before race start
         self._prestart_gyro_ticks = 0
+        self._next_trace: float | None = None
         # Collision tallies (appended from the bridge rx thread; reads are racy
         # but only ever monotonic counters — fine for a summary).
         self._threat1_count = 0
@@ -199,9 +206,17 @@ class VQ2Mission:
         return planner_setpoint  # launch / race / recover — the planner's call
 
     def summary_fields(self) -> dict:
+        # The §8.4 scale verdict: per-square PnP/IMU range-rate ratio — a
+        # value away from 1.0 says the assumed gate size is wrong by that
+        # factor. THE question after any real run (the first one didn't
+        # record it and the gate strike was undiagnosable).
+        scale_stats = getattr(self._estimator, "scale_stats", None)
+        scale = {sq: {"ratio": round(r, 4), "weight": round(w, 1)}
+                 for sq, (r, w) in scale_stats().items()} if scale_stats else None
         return {
             "gates_passed": self.gates_passed,
             "gate_splits": list(self._splits),
+            "scale_check": scale,
             "finished": self._finished_seen,
             "mission": {
                 "mode": self.mode,
@@ -300,7 +315,31 @@ class VQ2Mission:
             self._tick_launch(now)
         elif self.phase in (RACE, RECOVER):
             self._tick_race_recover(now)
+        self._trace(estimate, rs, now)
         return self.phase != STOPPED
+
+    def _trace(self, estimate: StateEstimate, rs, now: float) -> None:
+        """Periodic one-line estimator/planner health trace into run.log —
+        what the first live run was missing (sim_findings2 §12)."""
+        if self.trace_interval_s <= 0:
+            return
+        if self._next_trace is not None and now < self._next_trace:
+            return
+        self._next_trace = now + self.trace_interval_s
+        v = estimate.velocity
+        g = estimate.gate_position
+        log.info(
+            "trace phase=%s planner=%s idx=%d fix=%s sig=%.2f anchor=%s "
+            "est=(%.1f,%.1f,%.1f) |v|=%.2f",
+            self.phase, getattr(self._planner, "state", "?"),
+            rs.active_gate_index,
+            "-" if estimate.fix_age_s is None else f"{estimate.fix_age_s:.2f}",
+            estimate.position_sigma_m,
+            "-" if g is None else
+            f"{estimate.gate_index}@({g[0]:.1f},{g[1]:.1f},{g[2]:.1f})",
+            *estimate.position,
+            math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]),
+        )
 
     def _sense_prestart_motion(self, estimate: StateEstimate,
                                vehicle_state: VehicleState, rs) -> None:

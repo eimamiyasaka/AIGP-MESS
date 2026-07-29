@@ -87,6 +87,9 @@ dsq_miss_threshold = 2    # misses with ZERO index increments -> "dsq_suspected"
 # dsq_suspected; without it, a quiet run's gate-0 miss stays a miss).
 dsq_prestart_gyro_rad_s = 0.15
 dsq_prestart_accel_ms2 = 1.5
+# Estimator/planner health trace into run.log (fix age, sigma, anchor,
+# planner state — what the first live run's bundle was missing). 0 disables.
+trace_interval_s = 0.5
 
 [perception]
 # GateDetector knobs all have code defaults (src/aigp/perception/gate_detector.py)

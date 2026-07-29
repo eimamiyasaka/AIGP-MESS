@@ -132,6 +132,13 @@ def test_full_course_end_to_end_race_finished(tmp_path):
     times = [sp["last_gate_race_time_ns"] for sp in splits]
     assert all(t > 0 for t in times), f"unstamped splits: {times}"
     assert times == sorted(times), f"splits not monotonic: {times}"
+    # The §8.4 scale verdict must be in the bundle, and on fake_sim (whose
+    # gates ARE the assumed 1.5/2.72 m squares) the ratio must sit near 1.0
+    # (validated ~±10 % under racing motion, sim_findings2 §9).
+    scale = s["scale_check"]
+    assert scale, "scale_check missing from summary.json"
+    for sq, v in scale.items():
+        assert 0.75 < v["ratio"] < 1.25, f"scale[{sq}] = {v}"
     print(f"\nVQ2 e2e: {s['gates_passed']}/{n_gates} gates, "
           f"race {times[-1] / 1e9:.1f} s, misses={m['planner_misses']}, "
           f"splits={[round(t / 1e9, 1) for t in times]}")
@@ -154,12 +161,15 @@ def test_bringup_timeout_and_total_command_silence(tmp_path):
     assert cmds == [], f"commands sent during bringup: {cmds[:3]}"
 
 
-def test_time_cap_counts_the_sim_clock(tmp_path):
+def test_time_cap_counts_the_sim_clock_and_frames_save(tmp_path):
+    frames_dir = tmp_path / "frames"
     with _sim(tmp_path, mission={"race_cap_s": 3.0}) as (cfg_path, _, _p):
-        run_dir = run_vq2(cfg_path, mode="training")
+        run_dir = run_vq2(cfg_path, mode="training", save_frames=frames_dir)
 
     s = _summary(run_dir)
     assert s["stop_reason"] == "time_cap"
+    saved = list(frames_dir.glob("frame_*.jpg"))
+    assert len(saved) > 30, f"only {len(saved)} frames saved"   # ~30 Hz unique
 
 
 class _DroppingPerception:

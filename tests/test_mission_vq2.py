@@ -448,6 +448,44 @@ def test_splits_record_nanoseconds_and_absorb_the_status_lag():
     assert m.gates_passed == 2
 
 
+def test_summary_includes_the_scale_check_when_the_estimator_offers_it():
+    """The §8.4 scale verdict must land in summary.json — the first live run
+    didn't record it and the gate-2 strike was undiagnosable (§12)."""
+    class ScaleEstimator:
+        def scale_stats(self):
+            return {"inner": (1.0731, 42.5), "outer": (0.9812, 7.0)}
+
+    planner = StubPlanner()
+    m = VQ2Mission(None, planner=planner, estimator=ScaleEstimator())
+    s = m.summary_fields()
+    assert s["scale_check"] == {
+        "inner": {"ratio": 1.0731, "weight": 42.5},
+        "outer": {"ratio": 0.9812, "weight": 7.0},
+    }
+    assert VQ2Mission(None, planner=planner).summary_fields()["scale_check"] is None
+
+
+def test_trace_emits_at_the_configured_interval(caplog):
+    import logging as _logging
+
+    m, t, planner, _ = _mission(trace_interval_s=1.0)
+    with caplog.at_level(_logging.INFO, logger="aigp.mission.vq2"):
+        m.tick(_est(), _vs(sim_ms=500))
+        t[0] = 0.5
+        m.tick(_est(), _vs(sim_ms=700))          # inside the interval: no line
+        t[0] = 1.1
+        m.tick(_est(anchor=False), _vs(sim_ms=900))
+    traces = [r.message for r in caplog.records if r.message.startswith("trace ")]
+    assert len(traces) == 2                      # first tick + after 1 s
+    assert "anchor=0@(20.0,0.0,-2.0)" in traces[0]
+    assert "anchor=-" in traces[1]
+    m2, t2, p2, _ = _mission(trace_interval_s=0.0)
+    with caplog.at_level(_logging.INFO, logger="aigp.mission.vq2"):
+        caplog.clear()
+        m2.tick(_est(), _vs(sim_ms=500))
+    assert not any(r.message.startswith("trace ") for r in caplog.records)
+
+
 def test_collision_tallies_and_summary_fields():
     m, t, planner, _ = _mission()
     for _ in range(5):

@@ -38,9 +38,14 @@ def main() -> int:
     parser.add_argument("--reset", action="store_true",
                         help="reset the sim once connected to restart the "
                              "countdown (Training only — errors in Competitive)")
+    parser.add_argument("--save-frames", type=Path, default=None, metavar="DIR",
+                        help="save every unique camera frame to DIR (probe "
+                             "corpus format) for post-run perception diagnosis "
+                             "(Training only)")
     args = parser.parse_args()
 
-    run_dir = run_vq2(args.config, mode=args.mode, reset_first=args.reset)
+    run_dir = run_vq2(args.config, mode=args.mode, reset_first=args.reset,
+                      save_frames=args.save_frames)
 
     summary = json.loads((run_dir / "summary.json").read_text())
     mission = summary.get("mission") or {}
@@ -51,6 +56,11 @@ def main() -> int:
     print(f"  stop reason:  {stop_reason}")
     print(f"  finished:     {summary.get('finished')}")
     print(f"  gates passed: {summary.get('gates_passed')}")
+    scale = summary.get("scale_check")
+    if scale:
+        for sq, v in scale.items():
+            print(f"  scale[{sq}]:  ratio={v['ratio']}  weight={v['weight']}"
+                  "   (away from 1.0 = assumed gate size wrong by that factor)")
     for s in summary.get("gate_splits", []):
         ns = s.get("last_gate_race_time_ns")
         race_s = None if ns is None or ns < 0 else round(ns / 1e9, 2)
