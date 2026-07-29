@@ -19,7 +19,7 @@ def test_loads_default_config():
     assert cfg.vision.port == 5600
     assert cfg.fake_sim.udp_url.startswith("udpout:")
     assert cfg.mission.max_seconds > 0
-    assert cfg.planning.hover_z < 0  # NED altitude is negative-down
+    assert cfg.planning["hover_z"] < 0  # NED altitude is negative-down
 
 
 def test_missing_file_raises():

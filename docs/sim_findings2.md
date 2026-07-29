@@ -219,6 +219,70 @@ numbers set expectations for the first real flight.
   For Competitive attempts, run on a quiet machine anyway: the wall-clock
   budget is real.
 
+## 10. Phase 5 notes (2026-07-29, offline — measured on fake_sim v3, not the live sim)
+
+Everything below was measured while making the estimator-flown full course
+pass (`tests/test_planner_full_course.py` — the first time the stack flies on
+its own estimate; the Phase 4 course test was truth-guided). Each item cost a
+failed course run to find.
+
+- **Wide-σ misassociation is real and one fix is fatal.** After a long blind
+  handover (est-flown wobble stretched one to ~2.7 s, σ_p ≈ 3.7), the
+  association tolerance `1 + 3σ + 5 %·range` opened to ~13 m — wider than the
+  fake_sim gate spacing (~14 m) — and a sighting of the NEXT gate associated
+  with the current anchor: the anchored rel-error went 2.8 m → 20 m in one
+  correction burst with σ collapsing to 0.3 (confidently wrong), the drone
+  then faithfully flew to the phantom plane and DNF'd. Fix:
+  `vio_assoc_tol_max_m = 6` caps the tolerance below plausible gate spacing;
+  rejected sightings feed candidate clusters instead.
+- **The association cap needs re-anchoring as its counterpart** or it
+  deadlocks: an anchor wrong (or a datum drifted) beyond the cap rejects
+  every genuine sighting into clusters, clusters only promote at a handover,
+  and the wrong anchor holds forever while the planner searches blind
+  (measured as a permanent-search DNF). Fix: a stale anchor (`vio_reanchor_s`
+  = 2.5 s since the last accepted fix, with a cooldown) plus a ready cluster
+  re-anchors the SAME index — but the qualifying test must be distance vs the
+  UNCAPPED σ gate (`min(1 + 3σ_p, vio_reanchor_tol_max_m = 10)`), NOT plane
+  side: on a turning course the next gate's look-through cluster sits BESIDE
+  the current plane, and a plane-side filter promoted it during a miss
+  recovery — the anchor teleported one spacing over and the drone chased a
+  phantom (two identical DNFs). With σ small the gate is ~1.6 m and nothing
+  can hijack; with σ large a distant recovery cluster is accepted, which is
+  the point.
+- **Back-face sightings grind the yaw datum.** Seen from BEHIND the plane
+  (any miss recovery), the ring's PnP normal points the other way, the yaw
+  innovation lands near ±π, and at 30 Hz the capped yaw steps rotate the
+  datum at ~2.6 rad/s — fatal within a second. Fix (in `_correct`): innovation
+  > π/2 → flip the measured normal (the position is still a valid sighting of
+  the same gate).
+- **Blind translation is unrecoverable in this sim.** Constant-velocity
+  sliding/flight is invisible to the IMU (no damping ⇒ no decelerating
+  specific force), so once vision is gone the velocity estimate is fiction
+  and any translation command diverges truth from estimate without bound —
+  observed as km-scale floor-scrape runaways from a single blind return leg.
+  Planner consequences (all defaults in `gate_relative.py`): `fix_timeout_s`
+  = 4 s gives up pursuit for a hold+scan; the miss return leg refuses to
+  launch on a stale fix; search re-captures its hold point if the estimate
+  jumps > 5 m in a tick (post-blackout corrections teleport the datum).
+- **The estimator-flown takeoff/hover wanders.** Position-holding the local
+  datum's random walk wobbles the pad hover by metres and delays the handover
+  to gate-relative pursuit (where the estimate is actually tight). The
+  takeoff settle is therefore loose (0.5 m) and time-capped (8 s) — get up,
+  get out. Height is **1.5 m, deliberately below gate height**: with the 20°
+  camera up-tilt a drone-height gate already sits near the image bottom, and
+  one run climbed ~1 m high on estimator error and border-clipped the gate
+  into a blind-start DNF — too high is as blind as too low. Phase 6's launch
+  replaces this anyway.
+- **Full-course result (the Phase 5 hard gate): three consecutive passes**,
+  8/8 gates estimator-flown in 73.6–77.2 s race time at the 3 m/s
+  conservative rung, each through a 1.5 s injected vision dropout AND an
+  injected off-bound crossing (~3.8 m lateral vs the 3 m advancement bound) —
+  miss detected via the `active_gate_index` non-increment, returned,
+  re-approached at 0.6× speed, passed; recovery cost ~10–14 s on that split
+  (gate 4→5: ~21 s vs ~8 s clean). Miss injection must be expressed in the
+  ESTIMATE frame: the local yaw datum is an arbitrary rotation of truth's,
+  and a truth-frame velocity command flies in the wrong direction entirely.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

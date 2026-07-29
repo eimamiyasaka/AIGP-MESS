@@ -82,13 +82,22 @@ max_seconds = 10.0
 # VisualInertialEstimator shares this section and reads the same gyro_signs;
 # its own knobs are all `vio_`-prefixed with code defaults (propagation noise
 # vio_qa/vio_qyaw, measurement noise vio_meas_*/vio_yaw_meas_rad, velocity
-# blend vio_vel_*, association gate vio_assoc_*, anchoring vio_anchor_*/
-# vio_cluster_expiry_s, staleness vio_imu_stale_s, latency vio_latency_max_s)
-# — see src/aigp/estimation/vio.py.
+# blend vio_vel_*, association gate vio_assoc_* incl. the vio_assoc_tol_max_m
+# cap, anchoring vio_anchor_*/vio_cluster_expiry_s, re-anchoring
+# vio_reanchor_s/vio_reanchor_tol_max_m, staleness vio_imu_stale_s, latency
+# vio_latency_max_s) — see src/aigp/estimation/vio.py.
 gyro_signs = [-1.0, -1.0, -1.0]
 
 [planning]
-# Default hover setpoint for the no-op pipeline.
+# Passed through as a plain dict (like [perception]/[estimation]/[control]).
+# hover_* feed the no-op HoverPlanner; every GateRelativePlanner knob has a
+# code default (src/aigp/planning/gate_relative.py) — aim-point geometry
+# (approach_offset_m/through_offset_m/switch_distance_m: 4/5/4.5, the
+# validated approach shape incl. the deadlock guard), speeds (cruise_speed/
+# crossing_speed 3.0 — the Phase 5 conservative rung; Phase 8 raises them),
+# vision-health throttling (fix_age_slow_s/sigma_slow_m + the fix_timeout_s
+# give-up), anchor-gap policy (coast_timeout_s/scan_delay_s/scan_rate),
+# miss handling (miss_grace_s/miss_retries/retry_speed_factor), and takeoff.
 hover_x = 0.0
 hover_y = 0.0
 hover_z = -2.0

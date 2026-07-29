@@ -100,10 +100,14 @@ GATE0_N = (1.0, 0.0, 0.0)
 Q_LEVEL = (1.0, 0.0, 0.0, 0.0)
 
 
-def _gate0_detect(p_true=(0.0, 0.0, 0.0), q_true=Q_LEVEL, **kw):
+def _gate0_detect(p_true=(0.0, 0.0, 0.0), q_true=Q_LEVEL, gate_n=GATE0_N, **kw):
     def detect(fid, t_us):
-        return [_detection(p_true, q_true, GATE0_C, GATE0_N, fid, t_us, **kw)]
+        return [_detection(p_true, q_true, GATE0_C, gate_n, fid, t_us, **kw)]
     return detect
+
+
+def _wrap(a: float) -> float:
+    return math.atan2(math.sin(a), math.cos(a))
 
 
 # ---- propagation / staleness exposure -------------------------------------------
@@ -224,6 +228,100 @@ def test_yaw_uncorrected_drifts_for_contrast():
     est = f.run(10.0, gyro=(0.0, 0.0, drift))
     assert abs(est.attitude_rpy[2]) > 0.15, \
         "sanity: without sightings the same drift must show up in yaw"
+
+
+def test_wide_sigma_never_associates_the_next_gate():
+    """After a long blind window the sigma term alone would open the
+    association gate past the gate spacing; a sighting of the NEXT gate must
+    feed a cluster, not correct the current anchor — one such misassociated
+    fix confidently drags the whole estimate a gate forward (measured in the
+    Phase 5 course test: rel error 2.8 m -> 20 m in one burst)."""
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor gate0 at 10 m
+    anchor0 = f.est.gate_position
+    f.run(6.0)                                    # blackout: sigma grows large
+    assert f.est.position_sigma_m > 2.0
+    next_c = (24.0, 0.0, 0.0)                     # ~14 m beyond gate0
+
+    def next_gate(fid, t_us):
+        return [_detection((0.0, 0.0, 0.0), Q_LEVEL, next_c, GATE0_N, fid, t_us)]
+
+    est = f.run(1.0, detect=next_gate)
+    assert math.dist(est.gate_position, anchor0) < 2.0, (
+        f"next-gate sighting moved the anchor: {anchor0} -> {est.gate_position}"
+    )
+    assert math.dist(est.position, (0.0, 0.0, 0.0)) < 2.0, (
+        f"next-gate sighting yanked the drone estimate: {est.position}"
+    )
+    # The same sightings of the RIGHT gate still associate and re-fix.
+    est = f.run(1.0, detect=_gate0_detect())
+    assert est.fix_age_s < 0.2, "true-gate sightings must still correct"
+
+
+def test_stale_anchor_reanchors_within_sigma_gate():
+    """The association cap needs re-anchoring as its counterpart: after a
+    datum jump beyond the cap, genuine sightings are rejected into clusters —
+    a stale anchor plus a ready cluster within the (uncapped) sigma gate must
+    re-anchor the same index, or the wrong anchor holds forever and the
+    planner searches blind."""
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor at (10, 0, 0)
+    f.run(4.0)                                    # blackout: fix goes stale
+    shifted_c = (10.0, 8.0, 0.0)                  # datum jumped ~8 m (> 6 m cap)
+
+    def shifted(fid, t_us):
+        return [_detection((0.0, 0.0, 0.0), Q_LEVEL, shifted_c, GATE0_N, fid, t_us)]
+
+    est = f.run(1.5, detect=shifted)
+    assert math.dist(est.gate_position, shifted_c) < 1.5, (
+        f"stale anchor never re-anchored: {est.gate_position}"
+    )
+    assert est.fix_age_s < 0.2, "the re-anchored gate must accept fixes again"
+    assert est.gate_index == 0, "re-anchoring must keep the same gate index"
+
+
+def test_lookthrough_cluster_never_hijacks_a_stale_anchor():
+    """Re-anchoring must reject clusters beyond the sigma gate: a full gate
+    spacing exceeds any drift the current uncertainty can explain, and
+    promoting the next gate's look-through cluster desyncs sequencing (on a
+    turning course a plane-side test cannot make this distinction — measured
+    as a phantom-gate pursuit in the Phase 5 course test)."""
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())
+    anchor0 = f.est.gate_position
+    f.run(4.0)                                    # stale
+    next_c = (24.0, 0.0, 0.0)                     # a full spacing beyond
+
+    def next_gate(fid, t_us):
+        return [_detection((0.0, 0.0, 0.0), Q_LEVEL, next_c, GATE0_N, fid, t_us)]
+
+    est = f.run(1.5, detect=next_gate)
+    assert math.dist(est.gate_position, anchor0) < 2.0, (
+        f"look-through cluster hijacked the anchor: {anchor0} -> {est.gate_position}"
+    )
+
+
+def test_backface_sighting_never_grinds_the_yaw_datum():
+    """During a miss recovery the camera sees the anchored gate from BEHIND
+    the plane: the PnP normal points the other way, so the yaw innovation
+    lands near +-pi. The position is still a valid sighting of the same gate;
+    the flipped normal must be disambiguated or every fix rotates the yaw
+    datum by the full step cap (~2.6 rad/s at 30 Hz — measured fatal)."""
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor front-side
+    yaw0 = f.est.attitude_rpy[2]
+    assert f.est.gate_position is not None
+    back_n = tuple(-x for x in GATE0_N)
+    f.run(2.0, detect=_gate0_detect(gate_n=back_n))
+    assert abs(_wrap(f.est.attitude_rpy[2] - yaw0)) < 0.08, (
+        f"back-face sightings ground the yaw datum: "
+        f"{yaw0:.3f} -> {f.est.attitude_rpy[2]:.3f} rad"
+    )
+    assert f.est.gate_position is not None, "anchor must survive back-face fixes"
 
 
 # ---- the E-decoy ----------------------------------------------------------------

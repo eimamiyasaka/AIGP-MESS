@@ -109,10 +109,10 @@ def run_pipeline(
     perception = perception or NoOpPerception()
     estimator = estimator or PassthroughEstimator()
     planner = planner or HoverPlanner(
-        cfg.planning.hover_x,
-        cfg.planning.hover_y,
-        cfg.planning.hover_z,
-        cfg.planning.hover_yaw,
+        float(cfg.planning.get("hover_x", 0.0)),
+        float(cfg.planning.get("hover_y", 0.0)),
+        float(cfg.planning.get("hover_z", -2.0)),
+        float(cfg.planning.get("hover_yaw", 0.0)),
     )
     controller = controller or NoOpController()
     mission = mission or RaceMission(cfg.mission.max_seconds)

@@ -156,6 +156,68 @@ def test_setpoint_max_speed_overrides_cruise_cap():
     assert tilts[1] < tilts[0]
 
 
+# ---- outer loop bypass: velocity mode (Phase 5) ---------------------------------
+
+
+def test_velocity_mode_bypasses_position_loop():
+    """With Setpoint.velocity set, the position field must be irrelevant: two
+    setpoints with wildly different positions but the same velocity command
+    identical rates."""
+    out = []
+    for pos in ((0.0, 0.0, -2.0), (500.0, -300.0, -40.0)):
+        ctl = CascadeRateController({})
+        spy = _SpyBridge()
+        sp = Setpoint(position=pos, yaw=0.0, velocity=(2.0, 0.0, 0.0))
+        ctl.step(_estimate(), sp, spy)
+        out.append(spy.rates[-1])
+    assert out[0] == pytest.approx(out[1])
+
+
+def test_velocity_mode_matches_equivalent_position_demand():
+    """A velocity reference must drive the same middle loop as a position error
+    that saturates to the same velocity: forward velocity -> nose-down pitch."""
+    ctl = CascadeRateController({})
+    spy = _SpyBridge()
+    sp = Setpoint(position=(0.0, 0.0, -2.0), yaw=0.0, velocity=(2.0, 0.0, 0.0))
+    ctl.step(_estimate(), sp, spy)
+    _, pitch_rate, _, _ = spy.rates[-1]
+    assert pitch_rate < -0.1, "forward velocity demand must pitch nose-down"
+
+
+def test_velocity_mode_magnitude_still_capped():
+    """The cap is the safety envelope: an over-limit velocity vector must
+    command the same rates as its capped direction."""
+    out = []
+    for vel in ((30.0, 0.0, 0.0), (3.0, 0.0, 0.0)):
+        ctl = CascadeRateController({"max_speed": 3.0})
+        spy = _SpyBridge()
+        ctl.step(_estimate(), Setpoint(position=(0.0, 0.0, -2.0), yaw=0.0,
+                                       velocity=vel), spy)
+        out.append(spy.rates[-1])
+    assert out[0] == pytest.approx(out[1])
+
+
+def test_velocity_mode_respects_setpoint_max_speed():
+    """Per-leg cap applies in velocity mode too."""
+    tilts = []
+    for cap in (None, 0.5):
+        ctl = CascadeRateController({})
+        spy = _SpyBridge()
+        sp = Setpoint(position=(0.0, 0.0, -2.0), yaw=0.0,
+                      velocity=(10.0, 0.0, 0.0), max_speed=cap)
+        ctl.step(_estimate(), sp, spy)
+        tilts.append(abs(spy.rates[-1][1]))
+    assert tilts[1] < tilts[0]
+
+
+def test_velocity_mode_stale_still_zero_rates():
+    ctl = CascadeRateController({"hover_thrust": 0.27})
+    spy = _SpyBridge()
+    sp = Setpoint(position=(0.0, 0.0, -2.0), yaw=0.0, velocity=(3.0, 0.0, 0.0))
+    ctl.step(_estimate(stale=True), sp, spy)
+    assert spy.rates[-1] == (0.0, 0.0, 0.0, 0.27)
+
+
 # ---- middle loop: anti-windup ---------------------------------------------------
 
 

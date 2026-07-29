@@ -187,10 +187,17 @@ class VisualInertialEstimator:
         self.vel_gap_floor_s = float(p.get("vio_vel_gap_floor_s", 0.33))
         self.vel_step_max = float(p.get("vio_vel_step_max", 0.35))  # [m/s]
         self.max_yaw_step = float(p.get("vio_max_yaw_step_rad", 0.15))
-        # Association gate (rejects the E-decoy and mismatched gates).
+        # Association gate (rejects the E-decoy and mismatched gates). The
+        # sigma term is CAPPED: after a long blind window sigma alone would
+        # open the gate past the spacing between consecutive gates, and a
+        # sighting of the NEXT gate then associates with the current anchor —
+        # one such fix confidently drags the whole estimate a gate forward
+        # (measured: rel error 2.8 m -> 20 m in one correction burst, Phase 5
+        # course test). The cap must sit below any plausible gate spacing.
         self.assoc_base_m = float(p.get("vio_assoc_base_m", 1.0))
         self.assoc_sigma = float(p.get("vio_assoc_sigma", 3.0))
         self.assoc_frac = float(p.get("vio_assoc_frac", 0.05))
+        self.assoc_tol_max = float(p.get("vio_assoc_tol_max_m", 6.0))
         # Anchoring: consistent-sighting requirement (never anchor on a single
         # frame, never beyond range, never on the low-confidence decoy).
         self.anchor_range_max_m = float(p.get("vio_anchor_range_max_m", 25.0))
@@ -198,6 +205,15 @@ class VisualInertialEstimator:
         self.anchor_min_conf = float(p.get("vio_anchor_min_conf", 0.15))
         self.cluster_tol_m = float(p.get("vio_anchor_cluster_tol_m", 2.0))
         self.cluster_expiry_s = float(p.get("vio_cluster_expiry_s", 3.0))
+        # Re-anchoring: the association cap creates a deadlock without this —
+        # an anchor wrong (or a datum drifted) beyond the cap rejects every
+        # genuine sighting into clusters, and clusters only promote at a
+        # handover, so the wrong anchor would hold forever while the planner
+        # searches blind. A stale anchor plus a ready cluster within the
+        # UNCAPPED sigma gate of the anchor re-anchors the same index (see
+        # _try_reanchor for why sigma, not plane side, is the discriminator).
+        self.reanchor_s = float(p.get("vio_reanchor_s", 2.5))
+        self.reanchor_tol_max = float(p.get("vio_reanchor_tol_max_m", 10.0))
         self.imu_stale_s = float(p.get("vio_imu_stale_s", 0.5))
         # Real capture->correction latency is transport + detector + queue: a
         # loaded machine measurably pushes it past 150 ms, and every
@@ -235,6 +251,7 @@ class VisualInertialEstimator:
         self._prev_plane: tuple[Vec3, Vec3] | None = None  # (point, normal)
 
         self._fix_t_us: int | None = None
+        self._reanchor_t_us = 0        # cooldown so re-anchoring cannot oscillate
         # Scale check (sim_findings2 §8.4): per-square weighted LS of PnP range
         # change vs DEAD-RECKONED range change between consecutive fixes. The
         # dead-reckoned track (p_dr, v_dr) integrates accel only and is rebased
@@ -310,6 +327,8 @@ class VisualInertialEstimator:
             self._apply_detection(det, q_full)
         if self._anchor is None:
             self._try_anchor()
+        else:
+            self._try_reanchor()
         # Yaw corrections change q_full; rebuild for the emitted estimate.
         q_full = _quat_mul(_yaw_quat(self._yaw_off), att.quat)
 
@@ -398,8 +417,8 @@ class VisualInertialEstimator:
         anchor = self._anchor
         if anchor is not None:
             d = math.dist(g_meas, anchor.pos)
-            gate_tol = self.assoc_base_m + self.assoc_sigma * self._sig_p \
-                + self.assoc_frac * rng
+            gate_tol = min(self.assoc_base_m + self.assoc_sigma * self._sig_p
+                           + self.assoc_frac * rng, self.assoc_tol_max)
             if d < gate_tol:
                 self._correct(anchor, det, rel_world, n_world, p_cap, rng, conf)
                 return
@@ -440,6 +459,15 @@ class VisualInertialEstimator:
             var_yp, var_yg = self._sig_yaw ** 2, anchor.sigma_yaw ** 2
             s_yaw = var_yp + var_yg + r_yaw * r_yaw
             zeta_yaw = _wrap_pi(yaw_meas - anchor.yaw)
+            # Back-face disambiguation (Phase 5 miss recovery): seen from
+            # BEHIND the plane the ring's PnP normal points the other way and
+            # the innovation lands near +-pi. The position is a valid sighting
+            # of the same gate, but the normal must be flipped before it
+            # corrects yaw — otherwise every such fix grinds the yaw datum
+            # around by max_yaw_step (~0.09 rad per fix at 30 Hz, measured
+            # fatal within a second during an off-bound crossing excursion).
+            if abs(zeta_yaw) > math.pi / 2:
+                zeta_yaw = _wrap_pi(zeta_yaw + math.pi)
             step = (var_yp / s_yaw) * zeta_yaw
             step = min(max(step, -self.max_yaw_step), self.max_yaw_step)
             self._yaw_off = _wrap_pi(self._yaw_off - step)
@@ -519,7 +547,9 @@ class VisualInertialEstimator:
                              in zip(c.mean(), point, normal, strict=True)) > 0.0]
             if beyond:
                 ready = beyond
-        best = max(ready, key=lambda c: c.count)
+        self._anchor_from(max(ready, key=lambda c: c.count))
+
+    def _anchor_from(self, best: _Cluster) -> None:
         mean = best.mean()
         yaw = math.atan2(best.ny, best.nx) if (best.nx or best.ny) else \
             math.atan2(mean[1] - self._p[1], mean[0] - self._p[0])
@@ -538,6 +568,38 @@ class VisualInertialEstimator:
         self._v_dr = list(self._v)
         self._anchor0 = list(mean)
         self._prev_fix.clear()
+
+    def _try_reanchor(self) -> None:
+        """Replace a stale anchor from a ready cluster (same index). A
+        qualifying cluster must lie within the UNCAPPED sigma gate of the
+        anchor — the drift the cluster is allowed to explain is exactly our
+        own position uncertainty. With fixes flowing (sigma small) a
+        next-gate cluster can never hijack the anchor, even on a turning
+        course where a plane-side test cannot tell the gates apart (measured:
+        a gate-5 look-through cluster sits BESIDE gate 4's plane at the turn,
+        and promoting it sent the drone to a phantom one spacing away); after
+        a long blind window (sigma large) a distant recovery cluster is
+        accepted, which is the whole point."""
+        if self._t_us is None or self._fix_t_us is None:
+            return
+        last = max(self._fix_t_us, self._reanchor_t_us)
+        if (self._t_us - last) / 1e6 <= self.reanchor_s:
+            return
+        anchor = self._anchor
+        assert anchor is not None
+        self._expire_clusters()
+        # Own cap (wider than the association cap — re-anchoring exists to
+        # absorb larger drifts — but still below any plausible gate spacing,
+        # or a "next gate only" view after a long blackout re-anchors wrong).
+        tol = min(self.assoc_base_m + self.assoc_sigma * self._sig_p,
+                  self.reanchor_tol_max)
+        ready = [c for c in self._clusters
+                 if c.count >= self.anchor_min_frames
+                 and math.dist(c.mean(), anchor.pos) <= tol]
+        if not ready:
+            return
+        self._reanchor_t_us = self._t_us
+        self._anchor_from(max(ready, key=lambda c: c.count))
 
     def _handover(self, new_index: int) -> None:
         self._race_index = new_index

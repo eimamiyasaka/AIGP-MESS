@@ -81,32 +81,22 @@ class MissionConfig:
 
 
 @dataclass(frozen=True)
-class PlanningConfig:
-    """Planner knobs. hover_* feed the no-op HoverPlanner. The WaypointPlanner
-    route fields were removed with VQ1 (3391 never transmits a gate map —
-    docs/sim_findings2.md §2); the Phase 5 gate-relative planner will define
-    its own."""
-
-    hover_x: float
-    hover_y: float
-    hover_z: float
-    hover_yaw: float
-
-
-@dataclass(frozen=True)
 class Config:
     link: LinkConfig
     vision: VisionConfig
     fake_sim: FakeSimConfig
     logging: LoggingConfig
     mission: MissionConfig
-    planning: PlanningConfig
+    # planning is a pass-through dict like the other subsystem sections:
+    # hover_* feed the no-op HoverPlanner (pipeline defaults); everything else
+    # belongs to GateRelativePlanner, which has code defaults for every key.
+    planning: dict = field(default_factory=dict)
     perception: dict = field(default_factory=dict)
     estimation: dict = field(default_factory=dict)
     control: dict = field(default_factory=dict)
 
 
-_REQUIRED = ("link", "vision", "fake_sim", "logging", "mission", "planning")
+_REQUIRED = ("link", "vision", "fake_sim", "logging", "mission")
 
 
 def load_config(path: Path) -> Config:
@@ -125,7 +115,7 @@ def load_config(path: Path) -> Config:
             fake_sim=FakeSimConfig(**raw["fake_sim"]),
             logging=LoggingConfig(**raw["logging"]),
             mission=MissionConfig(**raw["mission"]),
-            planning=PlanningConfig(**raw["planning"]),
+            planning=dict(raw.get("planning", {})),
             perception=dict(raw.get("perception", {})),
             estimation=dict(raw.get("estimation", {})),
             control=dict(raw.get("control", {})),
