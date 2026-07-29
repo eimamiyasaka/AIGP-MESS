@@ -62,8 +62,31 @@ runs_dir = "runs"
 
 [mission]
 # Hard cap on a generic no-op pipeline run, in seconds (the smoke tests depend
-# on this staying small). The Phase 6 VQ2Mission will carry its own race cap.
+# on this staying small). VQ2Mission ignores it — its race cap is race_cap_s,
+# counted on the SIM clock from race start (the spec's 8-minute budget).
 max_seconds = 10.0
+# VQ2Mission lifecycle (src/aigp/mission/vq2.py; the whole section is passed
+# through as a dict and every key has a code default matching these).
+# mode: "training" enables developmental tools (sim resets); "competitive"
+# LOCKS THEM OUT — the sanctioned Competitive start flow on the real sim is
+# still an open question (docs/sim_findings2.md §8), keep it config-driven.
+mode = "training"
+race_cap_s = 450.0        # spec cap is 480 s FROM RACE START; keep margin
+start_margin_ms = 200     # extra hold after race_start_boot_time_ms (false start = DSQ)
+bringup_timeout_s = 60.0  # telemetry + race status + anchored gate deadline
+require_fix_in_bringup = true  # demand a gate anchor before committing (pad sees gate 0)
+launch_timeout_s = 15.0   # proceed to race even if the planner never leaves takeoff
+recover_budget_s = 20.0   # continuous planner search -> stop "lost_visual"
+link_loss_s = 2.0         # sustained estimator staleness -> stop "link_loss"
+finish_hold_s = 2.0       # hover after is_finished before stopping
+dsq_miss_threshold = 2    # misses with ZERO index increments -> "dsq_suspected"
+# Sustained |gyro| above this — or raw |accel| further than the accel knob
+# from the 9.81 rest norm (a pure-translation hop/slide has zero rates) —
+# during the RECEIVED countdown arms the pre-start motion flag (the
+# false-start discriminator: with it armed ONE frozen-index miss is
+# dsq_suspected; without it, a quiet run's gate-0 miss stays a miss).
+dsq_prestart_gyro_rad_s = 0.15
+dsq_prestart_accel_ms2 = 1.5
 
 [perception]
 # GateDetector knobs all have code defaults (src/aigp/perception/gate_detector.py)

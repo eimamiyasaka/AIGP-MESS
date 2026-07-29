@@ -74,8 +74,11 @@ class LoggingConfig:
 @dataclass(frozen=True)
 class MissionConfig:
     """Mission knobs. ``max_seconds`` caps the generic no-op pipeline (the smoke
-    tests depend on it staying small). The VQ1Mission lifecycle fields were
-    removed with VQ1; the Phase 6 :class:`VQ2Mission` will define its own."""
+    tests depend on it staying small). The Phase 6 :class:`VQ2Mission` carries
+    its own race cap and lifecycle knobs — those live in the same ``[mission]``
+    TOML section but flow through :attr:`Config.mission_dict` as a plain dict
+    (house style: code defaults for every key), so this dataclass stays
+    pipeline-only."""
 
     max_seconds: float
 
@@ -87,6 +90,10 @@ class Config:
     fake_sim: FakeSimConfig
     logging: LoggingConfig
     mission: MissionConfig
+    # The FULL raw [mission] section (including max_seconds) as a plain dict —
+    # VQ2Mission's constructor input, same pass-through pattern as the
+    # subsystem sections below.
+    mission_dict: dict = field(default_factory=dict)
     # planning is a pass-through dict like the other subsystem sections:
     # hover_* feed the no-op HoverPlanner (pipeline defaults); everything else
     # belongs to GateRelativePlanner, which has code defaults for every key.
@@ -114,7 +121,10 @@ def load_config(path: Path) -> Config:
             vision=VisionConfig(**raw["vision"]),
             fake_sim=FakeSimConfig(**raw["fake_sim"]),
             logging=LoggingConfig(**raw["logging"]),
-            mission=MissionConfig(**raw["mission"]),
+            mission=MissionConfig(
+                max_seconds=float(raw["mission"].get("max_seconds", 10.0)),
+            ),
+            mission_dict=dict(raw["mission"]),
             planning=dict(raw.get("planning", {})),
             perception=dict(raw.get("perception", {})),
             estimation=dict(raw.get("estimation", {})),

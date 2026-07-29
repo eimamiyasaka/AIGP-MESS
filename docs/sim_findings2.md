@@ -283,6 +283,59 @@ failed course run to find.
   ESTIMATE frame: the local yaw datum is an arbitrary rotation of truth's,
   and a truth-frame velocity command flies in the wrong direction entirely.
 
+## 11. Phase 6 notes (2026-07-29, offline — measured on fake_sim v3, not the live sim)
+
+Measured while making `VQ2Mission` + `tools/run_vq2.py` fly end-to-end through
+`run_pipeline` and while forcing every terminal path
+(`tests/test_vq2_end_to_end.py`).
+
+- **Full-pipeline course (the Phase 6 hard gate): three consecutive
+  `race_finished` runs via `run_vq2`**, 8/8 gates in 60.4 / 62.5 / 67.7 s race
+  time, zero misses, splits from `last_gate_race_time`. The gate-0 split alone
+  varies 9.0–16.2 s with takeoff-settle luck (the planner's loose climb often
+  runs its full 8 s timeout — by design) — that spread is where Phase 8's
+  "fast launch" seconds live.
+- **The §10 blind-drift runaway, now traced end to end at mission level.** A
+  1 Hz truth trace of a permanent-search run: the search HOLD looks perfect in
+  the estimate (position frozen to ~0.1 m) while the TRUE state drifts away
+  under a small unobservable attitude/thrust bias — |v| grew 0.33 → 7.2 m/s
+  over ~60 s with no damping, the drone settled onto the floor and slid ~220 m
+  away, σ railed at its 15 m cap, and every later gate-0 sighting fell outside
+  the 6 m association cap. Nothing in the stack can recover this (velocity is
+  unobservable without vision); the ONLY correct move is the mission's
+  budgeted stop — `recover_budget_s` (20 s) → `lost_visual`.
+- **After a frozen-index (false-start) crossing, a second gate attempt is
+  structurally unlikely.** The first crossing ends in the through-gate blind
+  window; with no index increment the estimator never hands over, the drone
+  sits in the camera's ~4.5 m up-tilt blind zone exactly when re-acquisition
+  matters (traced: d_gate0 stayed 3.5–4.5 m for the first ~8 s of search), and
+  by the time it drifts clear the innovation exceeds the association cap →
+  blind-drift regime. Consequence for the mission: a DSQ detector that waits
+  for TWO misses never fires; `dsq_suspected` needs the pre-start evidence
+  below.
+- **Pre-start motion is observable on the raw IMU and is the DSQ
+  discriminator.** A false start IS motion during the countdown, and the
+  mission commands nothing before release. Rotation shows on the body rates,
+  but a pure-translation hop/slide (the realistic pad mode — fake_sim trips
+  at 5 cm / 0.10 rad) has ZERO body rates and shows only as the accel norm
+  leaving the 9.81 rest signature (the tilted pad's rest accel (−3.00, 0,
+  −9.34) also norms to 9.81). `VQ2Mission` senses both channels, 3 consecutive
+  ticks, latching, on the RECEIVED countdown only; with the flag armed one
+  frozen-index miss stops `dsq_suspected`, without it a quiet run's gate-0
+  miss stays ordinary miss handling / `lost_visual`.
+- **One clean pipeline run in ~6 missed gate 0 and entered the same blind
+  deadlock** (takeoff timed out, one phantom-plane miss, 20 s search, stopped
+  `lost_visual`). The stop ladder handled it correctly; note the per-run
+  failure probability for Phase 7/8 planning — the best-of-N strategy in
+  plan2 §Phase 8 already assumes exactly this.
+- **Yaw rotation during the countdown preceded a vision-dead takeoff (n=1,
+  mechanism unexplained).** A test variant that tripped the false start by
+  rotating ~0.27 rad in place (instead of hopping) produced a run whose fixes
+  died somewhere in hold/takeoff — pursue entered search at +1 s with
+  `fix_age > 4 s` and zero misses. Not investigated further (the hop variant
+  is the realistic one and behaves); if Phase 7 ever holds through a countdown
+  with the drone rotated off its anchor-acquisition attitude, re-check.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

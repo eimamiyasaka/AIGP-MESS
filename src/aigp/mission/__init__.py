@@ -57,3 +57,16 @@ class RaceMission:
 
     def status(self) -> MissionStatus:
         return self._last_status
+
+
+# Imported last: vq2.py needs MissionStatus from this module (same
+# partially-initialised-package pattern as aigp.estimation / aigp.perception).
+from aigp.mission.vq2 import MissionGatedPlanner, VQ2Mission  # noqa: E402
+
+__all__ = [
+    "Mission",
+    "MissionGatedPlanner",
+    "MissionStatus",
+    "RaceMission",
+    "VQ2Mission",
+]
