@@ -415,6 +415,48 @@ found the causes:**
   in post-hit recovery — clean gates are the goal; the mission's budgeted
   stops handle the aftermath.
 
+**Attempt 4 (`runs/20260729T115734Z`, frames in `runs/frames_attempt3/`).
+Three clean gates, then a hard stall — the binding constraint is now
+NEXT-GATE ACQUISITION, i.e. perception, not flight:**
+
+- **The approach-from-below + gate-geometry corrections are VALIDATED
+  live.** Gates 1–3 passed clean with fresh fixes the whole way (fix age
+  ≤ ~0.5 s on every leg, σ 0.1–0.3), splits 6.12 / 11.95 / 14.92 s — the
+  ~7.7 m short leg crossed in 2.97 s. No collisions, no droughts.
+- **The stall: gate 4 sits far LEFT of gate 3's exit and was never in view
+  before the crossing** (the pursue yaw faces the current gate's normal, so
+  the camera never sampled hard-left) → no look-through cluster → anchor
+  gap at the idx→3 handover → 2 s coast STRAIGHT (the wrong direction) →
+  search hold at est (40, 13.7). The hold itself was stable for 17 s (est
+  |v| ≈ 0.02 — with a healthy velocity estimate at vision loss the §10
+  blind drift does NOT occur; the runaway needs a corrupted velocity), and
+  the yaw scan completed a full 360° (0.5 rad/s × 13+ s). ZERO fixes were
+  accepted the entire time.
+- **The scan frames show why, and it is a perception-stack problem, not a
+  "nothing visible" problem:** multiple gates ARE in frame during the scan
+  (four-plus at once at one heading), but every sighting is some mix of (a)
+  distant — 20–40 m, aperture ~12–24 px, (b) OBLIQUE — the ring nearly
+  edge-on, which the detector's aspect/ring checks were never validated
+  against, (c) low in the frame (drone at ~3.1 m, distant low gates + the
+  20° up-tilt), (d) partially occluded by station pillars and parked
+  aircraft. Additionally the estimator only anchors a cluster within 25 m
+  (`vio_anchor_*`) — a genuine gate-4 sighting beyond that could never
+  anchor even if detected. The saved scan frames are a ready-made corpus
+  for the perception investigation (feed to `tools/eval_perception.py` /
+  the detector directly to separate "no detections" from "detections
+  rejected by clustering/anchoring" — the current trace cannot distinguish
+  these; a detections-per-second field in the mission trace would).
+- **The §8.4 scale regression is UNSETTLED — do not over-trust 5.35.** This
+  run read inner ratio 1.62 (weight 4.7) vs the previous run's 1.03 (6.6)
+  with identical inner config. Candidate contaminations: the new vertical
+  maneuvering in the dead-reckoned denominator, or mis-tagged squares under
+  the recentred ring window. Needs a controlled measurement as part of the
+  perception work before further geometry corrections.
+- Course knowledge gained: after the ~7.7 m gate-2→3 straight, the course
+  turns HARD LEFT to gate 4 — a turn sharper than anything fake_sim v3's
+  course exercises, with the next gate outside the camera's look-through
+  cone during the prior approach.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |
