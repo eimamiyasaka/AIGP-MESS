@@ -162,14 +162,18 @@ output maps phases to `sim_boot_time_ms`.
 ## 8. OPEN items (need the sim UI / organisers — not measurable over MAVLink)
 
 1. How a **Training** vs **Competitive** flight is started; whether resets are
-   available in each; any visible attempt limit; run cap; leaderboard display.
-2. Whether a UI-started flight transmits track data (§2).
+   available in each; run cap. **Attempt limit CLOSED (§13.4): spec §9.4
+   grants unlimited attempts. Leaderboard READ (2026-07-30, UI): 10th ≈ 35 s,
+   1st ≈ 12 s — the bar for docs/plan3.md.**
+2. Whether a UI-started flight transmits track data (§2). **CLOSED (§13.4):
+   spec §9.3 blocks GATE_INFO from Phase 2 — it will not, by rule.**
 3. Total gate count / course length (§5) — falls out of the first full flight
    if not shown in the UI.
-4. Absolute gate size (§2) — assumed 2.72 m outer / 1.5 m inner until the
-   Phase 3/4 scale check. **The check is now built and validated offline (§9);
-   the real-sim measurement runs with the first Phase 7 flight.**
+4. Absolute gate size (§2). **CLOSED (§13.1): inner 1.5 m / outer 5.35 m
+   confirmed by offline replay across all bundles.**
 5. Updated technical spec — still unpublished; plan2's resolution table stands.
+6. The mid-flight `active_gate_index` 2 → 0 reset (§13.2) — what re-racks a
+   race without a reset command?
 
 ## 9. Phase 4 notes (2026-07-29, offline — measured on fake_sim v3, not the live sim)
 
@@ -456,6 +460,100 @@ NEXT-GATE ACQUISITION, i.e. perception, not flight:**
   turns HARD LEFT to gate 4 — a turn sharper than anything fake_sim v3's
   course exercises, with the next gate outside the camera's look-through
   cone during the prior approach.
+
+## 13. Scale settled, attempt forensics, ribbon verdict (2026-07-29/30, live + offline)
+
+Condensed from the blue-ribbon session (full detail in that branch's docs,
+commit `ebcf01c`). What is ported to this branch: the fix_timeout-inside-
+switch crash fix (planner), the §13.3-driven anchor policy (vio), and
+`tools/replay_vio.py`. What is NOT ported: the RibbonTracker/transit planner
+state (see §13.5).
+
+### 13.1 Gate size SETTLED: inner 1.5 m, outer 5.35 m
+
+The in-flight §8.4 accumulator is a high-variance, timing-fragile instrument
+and **INVALID below ~3 m/s** (the dead-reckoned denominator diverges — a slow
+run measurably read ratios of 0.03–0.1). Replaying every bundle offline with
+capture-time stamps (`tools/replay_vio.py`, per-leg long-baseline pairing:
+≥ 0.5 m of dead-reckoned range change per pair) gives leg ratios clustering
+at ~1.0 (0.64/1.51/1.30/1.08/0.50 across the clean 3 m/s bundles); the §12
+in-flight 1.62 was accumulator noise (the same data replays to 1.06) and a
+true 1.62 is rejected at ~3σ. Outer 5.35 closes geometrically: measured
+apparent inner/outer ratio ≈ 0.28 × the confirmed 1.5 m inner. Trust the
+replay's regression, never the in-flight `scale_check`, and only from
+≥ 3 m/s runs.
+
+### 13.2 Slow-run crashes (two Training runs at 1.5 m/s, both terminated)
+
+- **fix_timeout mid-crossing crash (run `20260729T165859Z`)**: at low speed
+  the through-gate blind window outlives `fix_timeout_s` and the planner
+  abandoned pursuit into a search-hold INSIDE the blind zone — hold against
+  the frame, clip, blind tumble, 6.0 kg·m/s strike. **FIXED (ported)**: the
+  abandonment now applies only outside the switch distance.
+- **Race-index reset anomaly (OPEN, §8 item 6)**: `active_gate_index` went
+  2 → 0 mid-flight BEFORE the terminal strike. Something re-racked the race
+  without a reset command. Watch future bundles.
+
+### 13.3 Attempt-4 scan forensics → the ported anchor policy
+
+World-frame clustering of the 448 attempt-4 search-window frames (attitude
+replayed from telemetry): the detector was NOT blind — it fired 177 times at
+three static object groups. The real gate 4 (70 sightings in one 2.4 s window
+per scan revolution, az std 3.6°, ~32 m, **~1.7 m above floor**, conf 0.41)
+was discarded entirely by the old 25 m anchor cap; the AI-GP "E" signage
+decoy (87 sightings, HIGHER conf 0.44–0.46, **~3.5 m above floor**) would
+have anchored under a naive cap raise (first-ready, more sightings, and the
+beyond-plane preference is vacuous on a hard-left turn). Confidence cannot
+discriminate; **floor-relative height can** — hence the ported vio policy:
+cap 45 m, range-scaled cluster merge (~8 %·range — PnP depth scatter at 32 m
+exceeds the old flat 2 m tolerance), expiry 8 s (one sighting window per scan
+revolution), 8 cluster slots with count-aware eviction, height veto
+(`vio_anchor_height_min/max_m`), retired-anchor backstop
+(`vio_retired_radius_m` 5 m < the 7.7 m min gate spacing — kills back-face
+re-anchors, deliberately NOT the decoy). **Validated**: the attempt-4 replay
+anchors the real gate 4 during the previously-dead window, decoy stays out;
+live attempt 5 (2026-07-30) promoted gate 1 at **35 m** — impossible under
+the old cap.
+
+### 13.4 Spec closures (260624_Technical_Spec_0003.pdf p.12, re-read)
+
+- **§9.3 blocks ATTITUDE, LOCAL_POSITION_NED, ODOMETRY and GATE_INFO
+  "Starting in Phase 2"** — the §1/§2 blackout was spec'd all along (3390
+  hadn't enforced it). A UI-started flight will NOT transmit track data.
+- **§9.4: unlimited attempts; team-centric scoring, best single time
+  counts.** Best-of-N is the sanctioned strategy; DNFs cost nothing.
+- Code-audit clause: audits target cheating/sim manipulation — camera-derived
+  perception of visible course features is fair play.
+
+### 13.5 Ribbon verdict (parked on branch `blue-ribbon`, commit `ebcf01c`)
+
+A full ribbon-primary transit layer (RibbonTracker + planner `transit` state
++ fake_sim hard course) was built and offline-validated: the flagship
+closed-loop test passed at parity (8/8 gates, 73.0 s) and the blind-turn
+acquisition worked on renders. Parked because: live tangent validity is only
+**28 %** with a noisy azimuth trace (the live ribbon is visually unlike the
+rendered one — needs a live-frame tuning pass), the live attempt-5 run showed
+the 45 m anchor cap already handles long-leg acquisition (35 m promotion),
+and the extra state machine is complexity the speed campaign doesn't need.
+Revive ONLY if a blind turn proves unsolvable by detector+cap alone. Known
+traps recorded on the branch: the vio course-hint prior measurably degraded
+gate-0 crossings (keep unwired); ribbon azimuths must use the yaw-datum-
+corrected attitude; "ribbon valid" carries no estimator-sanity information.
+Also measured there, ribbon-independent: a **launch transient** — the pad
+slide reaches ~8–10 m true lateral while the estimator tracks only ~1–2 m of
+it (the two-body blend absorbs slow real motion into the anchor early); at a
+20 m first gate that is a coin-flip against the 3 m advancement bound. The
+LIVE course's 10.7 m gate 0 keeps the accumulation small, but if gate-0
+misses appear during the speed campaign, fix launch first.
+
+### 13.6 Live attempt 5 (2026-07-30, `runs/20260730T001936Z` + `runs/frames_attempt5`)
+
+Interrupted by the operator at 13 s while HEALTHY (lesson: let runs play
+out). Gate 0 crossed at 6.46 s (slow — takeoff + conservative approach; a
+Phase-B target) WITH a 2.59 kg·m/s frame clip (survivable band; crossing
+slightly low/off-centre — clip impulse scales with speed, fix aim margins
+before the ladder). Estimator promoted gate 1 at 35 m and tracked it at
+3 m/s. Replay scale legs 0.78/1.30 — consistent with 1.0.
 
 ## VQ1 → VQ2 delta (summary)
 

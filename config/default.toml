@@ -112,6 +112,13 @@ trace_interval_s = 0.5
 # cap, anchoring vio_anchor_*/vio_cluster_expiry_s, re-anchoring
 # vio_reanchor_s/vio_reanchor_tol_max_m, staleness vio_imu_stale_s, latency
 # vio_latency_max_s) — see src/aigp/estimation/vio.py.
+# Anchor policy since sim_findings2 §13.3 (the attempt-4 stall fix), all code
+# defaults: vio_anchor_range_max_m = 45 (the old 25 discarded every genuine
+# gate-4 sighting at ~32 m), range-scaled cluster merging
+# (vio_anchor_cluster_tol_frac), vio_cluster_expiry_s = 8 / vio_cluster_max =
+# 8 with count-aware eviction, floor-relative height veto
+# (vio_anchor_height_min/max_m — the "E"-decoy discriminator; confidence is
+# NOT) and the retired-anchor backstop (vio_retired_radius_m).
 gyro_signs = [-1.0, -1.0, -1.0]
 
 [planning]

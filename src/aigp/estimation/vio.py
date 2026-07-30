@@ -199,12 +199,36 @@ class VisualInertialEstimator:
         self.assoc_frac = float(p.get("vio_assoc_frac", 0.05))
         self.assoc_tol_max = float(p.get("vio_assoc_tol_max_m", 6.0))
         # Anchoring: consistent-sighting requirement (never anchor on a single
-        # frame, never beyond range, never on the low-confidence decoy).
-        self.anchor_range_max_m = float(p.get("vio_anchor_range_max_m", 25.0))
+        # frame, never on the low-confidence decoy). The range cap sits at 45 m
+        # — the live gate-4 stall (sim_findings2 §13) was the old 25 m cap
+        # discarding 70 genuine sightings of a gate at ~32 m; what actually
+        # rejects far decoys is the height veto + retired backstop below, not
+        # range. The cluster merge tolerance scales with range because PnP
+        # depth scatter does (az std 3.6 deg at 32 m ~ 2 m — a flat 2 m
+        # tolerance shatters a genuine far gate into single-frame clusters).
+        self.anchor_range_max_m = float(p.get("vio_anchor_range_max_m", 45.0))
         self.anchor_min_frames = int(p.get("vio_anchor_min_frames", 3))
         self.anchor_min_conf = float(p.get("vio_anchor_min_conf", 0.15))
         self.cluster_tol_m = float(p.get("vio_anchor_cluster_tol_m", 2.0))
-        self.cluster_expiry_s = float(p.get("vio_cluster_expiry_s", 3.0))
+        self.cluster_tol_frac = float(p.get("vio_anchor_cluster_tol_frac", 0.08))
+        self.cluster_expiry_s = float(p.get("vio_cluster_expiry_s", 8.0))
+        self.cluster_max = int(p.get("vio_cluster_max", 8))
+        # Anchor-candidate vetoes (measured against the AI-GP "E" signage
+        # decoy, sim_findings2 §13). Height: gate centres sit 0.65-1.7 m above
+        # the pad-level floor live (fake_sim up to 2.4), the decoy at ~3.5 m —
+        # floor-relative height is the decoy discriminator (confidence is NOT:
+        # decoy 0.44 vs gate 0.41). The ceiling splits the 2.4/3.5 gap: real
+        # gates keep drift margin, the decoy stays out. The z datum stays
+        # roughly floor-true because every anchor in the chain is a real gate.
+        self.anchor_height_min_m = float(p.get("vio_anchor_height_min_m", -0.5))
+        self.anchor_height_max_m = float(p.get("vio_anchor_height_max_m", 3.0))
+        # Visited backstop: reject candidates near RETIRED anchors (and the
+        # pad) — kills back-face re-sightings of the just-passed gate and
+        # start-area clutter. Deliberately smaller than the 7.7 m minimum
+        # measured gate spacing; it must never veto a genuine short-leg next
+        # gate, so it does NOT try to catch the decoy (6.4 m out — height
+        # does that).
+        self.retired_radius_m = float(p.get("vio_retired_radius_m", 5.0))
         # Re-anchoring: the association cap creates a deadlock without this —
         # an anchor wrong (or a datum drifted) beyond the cap rejects every
         # genuine sighting into clusters, and clusters only promote at a
@@ -249,6 +273,8 @@ class VisualInertialEstimator:
         self._race_index: int | None = None
         # Prefer promoting candidates BEYOND the just-passed gate's plane.
         self._prev_plane: tuple[Vec3, Vec3] | None = None  # (point, normal)
+        # Retired anchor positions (+ the pad origin) for the visited backstop.
+        self._retired: list[Vec3] = [(0.0, 0.0, 0.0)]
 
         self._fix_t_us: int | None = None
         self._reanchor_t_us = 0        # cooldown so re-anchoring cannot oscillate
@@ -521,12 +547,16 @@ class VisualInertialEstimator:
         n_h = math.hypot(n_world[0], n_world[1])
         nx, ny = (n_world[0] / n_h, n_world[1] / n_h) if n_h > 0.3 else (0.0, 0.0)
         self._expire_clusters()
+        tol = max(self.cluster_tol_m, self.cluster_tol_frac * rng)
         for c in self._clusters:
-            if math.dist(g_meas, c.mean()) < self.cluster_tol_m:
+            if math.dist(g_meas, c.mean()) < tol:
                 c.add(g_meas, nx, ny, self._t_us)
                 return
-        if len(self._clusters) >= 4:
-            self._clusters.remove(min(self._clusters, key=lambda c: c.last_t_us))
+        if len(self._clusters) >= self.cluster_max:
+            # Evict the weakest first (fewest sightings, oldest tie-break) —
+            # scan clutter must never churn out a well-supported gate cluster.
+            self._clusters.remove(
+                min(self._clusters, key=lambda c: (c.count, c.last_t_us)))
         self._clusters.append(_Cluster(g_meas, nx, ny, self._t_us))
 
     def _expire_clusters(self) -> None:
@@ -535,9 +565,27 @@ class VisualInertialEstimator:
         horizon = self._t_us - int(self.cluster_expiry_s * 1e6)
         self._clusters = [c for c in self._clusters if c.last_t_us >= horizon]
 
+    def _anchor_candidate_ok(self, mean: Vec3) -> bool:
+        """Hard vetoes for anchor/re-anchor candidates (sim_findings2 §13).
+
+        Height: floor-relative (pad datum, NED z up-negative) — gates measure
+        0.65-1.7 m, the "E" signage decoy ~3.5 m; this is the decoy
+        discriminator (confidence measured useless: 0.44 vs 0.41). Visited:
+        anything near a retired anchor or the pad is a back-face re-sighting
+        or start-area clutter; the radius stays below the 7.7 m minimum gate
+        spacing so a genuine short-leg next gate can never be vetoed.
+        """
+        h = -mean[2]
+        if not (self.anchor_height_min_m <= h <= self.anchor_height_max_m):
+            return False
+        return all(math.dist(mean, r) > self.retired_radius_m
+                   for r in self._retired)
+
     def _try_anchor(self) -> None:
         self._expire_clusters()
-        ready = [c for c in self._clusters if c.count >= self.anchor_min_frames]
+        ready = [c for c in self._clusters
+                 if c.count >= self.anchor_min_frames
+                 and self._anchor_candidate_ok(c.mean())]
         if not ready:
             return
         if self._prev_plane is not None:
@@ -595,7 +643,8 @@ class VisualInertialEstimator:
                   self.reanchor_tol_max)
         ready = [c for c in self._clusters
                  if c.count >= self.anchor_min_frames
-                 and math.dist(c.mean(), anchor.pos) <= tol]
+                 and math.dist(c.mean(), anchor.pos) <= tol
+                 and self._anchor_candidate_ok(c.mean())]
         if not ready:
             return
         self._reanchor_t_us = self._t_us
@@ -606,6 +655,9 @@ class VisualInertialEstimator:
         if self._anchor is not None:
             a = self._anchor
             self._prev_plane = (tuple(a.pos), (math.cos(a.yaw), math.sin(a.yaw), 0.0))
+            self._retired.append(tuple(a.pos))
+            if len(self._retired) > 16:
+                self._retired.pop(0)
         self._anchor = None
         self._prev_fix.clear()
         self._try_anchor()

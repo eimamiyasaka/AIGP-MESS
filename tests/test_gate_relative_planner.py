@@ -226,6 +226,19 @@ def test_long_stale_fix_abandons_pursuit_for_search():
     assert p.state == PURSUE and sp.velocity is not None
 
 
+def test_stale_fix_inside_switch_completes_the_crossing():
+    """Regression for the slow scale-run crash (sim_findings2 §13): inside the
+    switch the fix gap IS the through-gate blind zone, and at low speed it
+    outlives fix_timeout_s. Abandoning there parks a search-hold against the
+    gate frame (measured clip -> tumble -> 6 kg*m/s strike). The crossing must
+    continue; only an OUTSIDE-switch stale fix abandons."""
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    sp = p.next_setpoint(_est((17.0, 0.0, -2.0), fix_age=5.0), _vs())  # d = -3
+    assert p.state == PURSUE and sp.velocity is not None
+    assert _speed(sp) == pytest.approx(3.0), "blind-zone speed stays locked"
+
+
 # ---- yaw policy -----------------------------------------------------------------
 
 

@@ -259,12 +259,19 @@ class GateRelativePlanner:
             return self._search(est, now)
         self._had_anchor = True
 
-        if est.fix_age_s is not None and est.fix_age_s > self.fix_timeout_s:
-            self._enter_search(est, now)
-            return self._search(est, now)
-
         g, n, p = est.gate_position, est.gate_normal, est.position
         d = sum((pi - gi) * ni for pi, gi, ni in zip(p, g, n, strict=True))
+
+        # Blind pursuit is abandoned only OUTSIDE the switch distance. Inside
+        # it the fix gap IS the through-gate blind zone (the camera up-tilt
+        # loses the gate ~4.5 m out — at low speed the gap outlives any
+        # timeout), and a search-hold mid-crossing parks the drone against the
+        # frame: measured gate clip -> tumble -> 6 kg*m/s strike
+        # (sim_findings2 §13). The miss logic below covers the overshoot case.
+        if (est.fix_age_s is not None and est.fix_age_s > self.fix_timeout_s
+                and d < -self.switch_distance_m):
+            self._enter_search(est, now)
+            return self._search(est, now)
 
         # Miss detection: the estimate says the plane is behind us but the
         # index has not incremented within the grace window. The race status

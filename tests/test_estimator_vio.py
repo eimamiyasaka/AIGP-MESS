@@ -338,7 +338,8 @@ def _decoy_detect(fid, t_us):
 def test_decoy_never_anchors_and_never_yanks_the_estimate():
     f = _Feeder()
     f.run(1.5)
-    # Decoy-only world: it must never become the anchor (range + confidence).
+    # Decoy-only world: it must never become the anchor (confidence floor —
+    # the 45 m range cap no longer rejects a 30 m sighting by design).
     est = f.run(1.5, detect=_decoy_detect)
     assert est.gate_position is None, "the 30 m low-confidence decoy anchored"
     # Anchor on the real gate, then feed the decoy alongside: the innovation
@@ -357,6 +358,154 @@ def test_decoy_never_anchors_and_never_yanks_the_estimate():
     # proof it was rejected rather than silently absorbed.
     est = f.run(1.0, detect=_decoy_detect)
     assert est.fix_age_s > 0.8
+
+
+# ---- anchor-selection vetoes (sim_findings2 §13) --------------------------------
+
+
+def _sighting(gate_c, gate_n=GATE0_N, **kw):
+    def detect(fid, t_us):
+        return [_detection((0.0, 0.0, 0.0), Q_LEVEL, gate_c, gate_n, fid, t_us, **kw)]
+    return detect
+
+
+def test_attempt4_far_gate_beats_the_high_decoy():
+    """The measured attempt-4 stall, reproduced: the signage decoy is seen
+    FIRST, with more sightings and higher confidence, but sits ~3.5 m above
+    the floor; the real next gate appears later at ~33 m (past the OLD 25 m
+    cap). The height veto must hold the decoy off and the raised range cap
+    must let the far gate anchor."""
+    decoy_c = (25.0, 12.0, -3.5)
+    real_c = (30.0, -15.0, -1.2)          # range ~33.6 m > old 25 m cap
+    f = _Feeder()
+    f.run(1.5)
+    est = f.run(1.0, detect=_sighting(decoy_c, conf=0.44))
+    assert est.gate_position is None, "the high decoy anchored"
+
+    def both(fid, t_us):
+        return (_sighting(decoy_c, conf=0.44)(fid, t_us)
+                + _sighting(real_c, conf=0.41)(fid, t_us))
+
+    est = f.run(0.5, detect=both)
+    assert est.gate_position is not None, "the far real gate never anchored"
+    assert math.dist(est.gate_position, real_c) < 3.0, est.gate_position
+
+
+def test_height_veto_isolated():
+    f = _Feeder()
+    f.run(1.5)
+    est = f.run(0.5, detect=_sighting((12.0, 6.0, -3.5), conf=0.5))
+    assert est.gate_position is None, "cluster above the gate band anchored"
+    # A gate-height cluster elsewhere anchors fine (far enough not to merge).
+    est = f.run(0.5, detect=_sighting((12.0, -2.0, -1.7), conf=0.5))
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, (12.0, -2.0, -1.7)) < 1.0
+
+
+def test_retired_anchor_region_is_vetoed():
+    """After a handover the just-passed gate's back face re-clusters at its
+    old position; anchoring there re-pursues a crossed gate. Within the
+    retired radius: vetoed. At the 7.7 m minimum gate spacing: allowed."""
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor gate0 at (10, 0, 0)
+    f.run(0.1, gate_index=1)                      # handover retires it
+    assert f.est.gate_position is None
+    est = f.run(0.6, detect=_sighting((14.0, 0.0, -1.0), conf=0.5))
+    assert est.gate_position is None, "cluster 4.1 m from a retired anchor anchored"
+    est = f.run(0.6, detect=_sighting((17.7, 0.0, -1.0), conf=0.5))
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, (17.7, 0.0, -1.0)) < 1.0
+
+
+def test_cluster_merge_tolerance_scales_with_range():
+    """PnP depth scatter grows with range (measured ~2 m at 32 m): two
+    sightings 2.5 m apart must merge into ONE cluster at 32 m (8 % tol) but
+    stay separate at 10 m (flat 2 m tol)."""
+    far_a, far_b = (32.0, 0.0, -1.0), (32.0, 2.5, -1.0)
+    near_a, near_b = (10.0, 3.0, -1.0), (10.0, 5.5, -1.0)
+
+    def alternating(a, b):
+        def detect(fid, t_us):
+            c = a if fid % 2 else b
+            return _sighting(c, conf=0.5)(fid, t_us)
+        return detect
+
+    # 0.10 s -> exactly 4 detections (2 per position): the merged far cluster
+    # reaches min_frames, the split near clusters (2 + 2) do not.
+    f = _Feeder()
+    f.run(1.5)
+    est = f.run(0.10, detect=alternating(far_a, far_b))
+    assert est.gate_position is not None, "far sightings never merged"
+
+    f2 = _Feeder()
+    f2.run(1.5)
+    est = f2.run(0.10, detect=alternating(near_a, near_b))
+    assert est.gate_position is None, "near sightings merged across 2.5 m"
+
+
+def test_eviction_spares_the_well_supported_cluster():
+    """The cluster cap must evict the weakest (fewest sightings), never a
+    well-supported gate candidate, or scan clutter churns out the real gate."""
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # hold an anchor: clusters accrue
+
+    strong_c = (20.0, 10.0, -1.5)
+    f.run(0.5, detect=_sighting(strong_c, conf=0.5))       # ~16 sightings
+
+    def clutter(fid, t_us):
+        # A parade of distinct single-sighting positions: 5 m apart (past any
+        # range-scaled merge tolerance), all inside the 45 m range cap.
+        k = fid % 12
+        return _sighting((25.0, -20.0 + 5.0 * k, -1.0), conf=0.5)(fid, t_us)
+
+    f.run(0.5, detect=clutter)
+    means = [c.mean() for c in f.vio._clusters]
+    assert any(math.dist(m, strong_c) < 1.0 for m in means), (
+        "clutter churned out the well-supported cluster"
+    )
+
+
+def test_cluster_survives_a_scan_revolution_gap():
+    """A gate is visible ~2.4 s per scan revolution; the old 3 s expiry killed
+    its cluster before the next pass. Two sightings, a 7 s blind gap, then a
+    third must still anchor."""
+    c = (15.0, 8.0, -1.5)
+    f = _Feeder()
+    f.run(1.5)
+
+    def two_only(fid, t_us):
+        return _sighting(c, conf=0.5)(fid, t_us) if fid <= 2 else []
+
+    f.run(0.1, detect=two_only, det_every=1)      # exactly 2 sightings
+    assert f.est.gate_position is None
+    f.run(7.0)                                    # blind gap > old 3 s expiry
+    est = f.run(0.1, detect=_sighting(c, conf=0.5))
+    assert est.gate_position is not None, "cluster expired across the scan gap"
+    assert math.dist(est.gate_position, c) < 1.0
+
+
+def test_beyond_plane_preference_survives_count_disadvantage():
+    """At a handover the retiring gate's plane is stashed; a candidate beyond
+    it must win over a better-supported candidate behind it (the soft filter
+    at work in isolation)."""
+    behind_c = (5.0, 3.0, -1.0)                   # behind gate0's plane
+    beyond_c = (16.0, 0.5, -1.0)
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor gate0, plane at x=10
+
+    def both(fid, t_us):
+        return (_sighting(behind_c, conf=0.5)(fid, t_us) * 2
+                + _sighting(beyond_c, conf=0.5)(fid, t_us))
+
+    f.run(0.5, detect=both)                       # behind gets 2x the count
+    est = f.run(0.1, gate_index=1)                # handover -> immediate try
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, beyond_c) < 1.0, (
+        f"count outvoted the beyond-plane preference: {est.gate_position}"
+    )
 
 
 # ---- look-through handover ------------------------------------------------------
