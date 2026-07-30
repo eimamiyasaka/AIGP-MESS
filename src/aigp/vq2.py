@@ -23,7 +23,7 @@ from aigp.control import CascadeRateController
 from aigp.estimation import VisualInertialEstimator
 from aigp.mission import MissionGatedPlanner, VQ2Mission
 from aigp.mission.vq2 import TRAINING
-from aigp.perception import GateDetector
+from aigp.perception import GateDetector, RibbonPerception, RibbonTracker
 from aigp.pipeline import run_pipeline
 from aigp.planning import GateRelativePlanner
 from aigp.settings import load_config
@@ -68,9 +68,20 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
     config_path = Path(config_path)
     cfg = load_config(config_path)
 
+    # Ribbon-primary transit wiring (sim_findings2 §13): one tracker, its
+    # heading view shared by the planner (transit guidance / search seeding)
+    # and the estimator (anchor-selection hint). The tracker runs on the
+    # vision thread ahead of the detector via RibbonPerception.
+    ribbon = RibbonTracker(dict(cfg.perception))
+    # NOTE: the vio's anchor-selection hint (heading=) stays UNWIRED — with it
+    # on, the hard-course gate-0 crossing measurably degraded (sim_findings2
+    # §13.5), and the attempt-4 go/no-go replay passes without it (the height
+    # veto is the decoy discriminator). Re-evaluate before wiring.
     vio = VisualInertialEstimator(dict(cfg.estimation))
+    ribbon.bind_attitude(vio.corrected_attitude_view())
     detector = GateDetector(dict(cfg.perception), attitude=vio.attitude_view())
-    planner = GateRelativePlanner(dict(cfg.planning))
+    planner = GateRelativePlanner(dict(cfg.planning),
+                                  ribbon=ribbon.heading_view())
     controller = CascadeRateController(dict(cfg.control))
     mission = VQ2Mission(dict(cfg.mission_dict), planner=planner,
                          controller=controller, estimator=vio, mode=mode)
@@ -80,8 +91,9 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
             "sim resets and frame capture are Training-only tools and are "
             f"locked out in Competitive mode (mode={mission.mode!r})")
 
-    perception = detector if save_frames is None else \
-        _FrameSavingPerception(detector, save_frames)
+    perception = RibbonPerception(ribbon, detector)
+    if save_frames is not None:
+        perception = _FrameSavingPerception(perception, save_frames)
 
     def _reset(bridge) -> None:
         log.info("training mode: resetting the sim for a clean race start")

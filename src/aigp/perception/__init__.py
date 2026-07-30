@@ -13,6 +13,7 @@ from aigp.perception.gate_detector import (
     pixel_ray,
     up_direction_in_image,
 )
+from aigp.perception.ribbon import RibbonEstimate, RibbonPerception, RibbonTracker
 from aigp.state.vehicle_state import VehicleState
 
 __all__ = [
@@ -21,6 +22,9 @@ __all__ = [
     "GateDetector",
     "NoOpPerception",
     "Perception",
+    "RibbonEstimate",
+    "RibbonPerception",
+    "RibbonTracker",
     "body_vec_to_camera",
     "camera_vec_to_body",
     "pixel_ray",

@@ -93,9 +93,15 @@ trace_interval_s = 0.5
 
 [perception]
 # GateDetector knobs all have code defaults (src/aigp/perception/gate_detector.py)
-# — an empty section runs the corpus-validated configuration. The assumed gate
-# squares (gate_side_m = 1.5 inner, gate_outer_m = 2.72 outer) are UNVERIFIED
-# on 3391 (docs/sim_findings2.md §8.4).
+# — an empty section runs the corpus-validated configuration. Gate squares:
+# gate_side_m = 1.5 inner is CONFIRMED on live 3391 (offline replay across all
+# bundles, sim_findings2 §13); default.toml keeps the fake_sim outer 2.72
+# while real3391.toml carries the measured live 5.35.
+# RibbonTracker shares this section (src/aigp/perception/ribbon.py): cyan
+# segmentation (ribbon_thresh/ribbon_blue_min — min(B,G)-R dominance, measured
+# 89 % of live flying-leg frames), sampling (ribbon_stride), far-segment band
+# (ribbon_band_lo/hi), validity floors (ribbon_min_px/ribbon_min_span/
+# ribbon_min_elev). All code defaults; both sims pass with one setting.
 
 [estimation]
 # MEASURED live-3391 convention (docs/sim_findings2.md §3, camera-confirmed):
@@ -112,6 +118,14 @@ trace_interval_s = 0.5
 # cap, anchoring vio_anchor_*/vio_cluster_expiry_s, re-anchoring
 # vio_reanchor_s/vio_reanchor_tol_max_m, staleness vio_imu_stale_s, latency
 # vio_latency_max_s) — see src/aigp/estimation/vio.py.
+# Anchor policy since sim_findings2 §13 (the attempt-4 stall fix), all code
+# defaults: vio_anchor_range_max_m = 45 (the old 25 discarded 70 genuine
+# sightings of the real gate 4 at ~32 m), range-scaled cluster merging
+# (vio_anchor_cluster_tol_frac), vio_cluster_expiry_s = 8 / vio_cluster_max =
+# 8 with count-aware eviction, and the anchor-candidate vetoes: floor-relative
+# height window (vio_anchor_height_min/max_m — the decoy discriminator; the
+# "E" signage sits ~3.5 m up vs gates 0.65-2.4), retired-anchor backstop
+# (vio_retired_radius_m), and the ribbon course-hint prior (vio_hint_*).
 gyro_signs = [-1.0, -1.0, -1.0]
 
 [planning]
@@ -122,11 +136,20 @@ gyro_signs = [-1.0, -1.0, -1.0]
 # validated approach shape incl. the deadlock guard), speeds (cruise_speed/
 # crossing_speed 3.0 — the Phase 5 conservative rung; Phase 8 raises them),
 # vision-health throttling (fix_age_slow_s/sigma_slow_m + the fix_timeout_s
-# give-up), anchor-gap policy (coast_timeout_s/scan_delay_s/scan_rate),
-# miss handling (miss_grace_s/miss_retries/retry_speed_factor), takeoff, and
-# the approach-from-below shape (approach_below_m/floor_margin_m/
-# vertical_gain/vertical_speed_max — the 20° camera up-tilt bottom-clips a
-# level approach from ~7-8 m out, measured live, sim_findings2 §12).
+# give-up, suppressed inside the switch since §13 — abandoning mid-crossing
+# parked a search-hold against the gate frame), anchor-gap policy
+# (coast_timeout_s/scan_delay_s/scan_rate), miss handling (miss_grace_s/
+# miss_retries/retry_speed_factor), takeoff, and the approach-from-below
+# shape (approach_below_m/floor_margin_m/vertical_gain/vertical_speed_max —
+# the 20° camera up-tilt bottom-clips a level approach from ~7-8 m out,
+# measured live, sim_findings2 §12).
+# Ribbon-primary transit (§13): the ribbon carries the drone BETWEEN gates,
+# pursue owns the terminal approach — engage_range_m (18; engagement is
+# one-way: a fresh anchor always beats the ribbon), transit_speed/
+# transit_alt_m/transit_fix_age_slow_s/transit_sigma_max (blind-stack park),
+# transit_gate_timeout_s (blind-transit bound), ribbon_fresh_s /
+# ribbon_reacquire_s / search_min_hold_s / ribbon_seed_max_age_s (search
+# scan-seeding + sustained-ribbon exit). All code defaults.
 hover_x = 0.0
 hover_y = 0.0
 hover_z = -2.0

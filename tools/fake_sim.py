@@ -104,6 +104,25 @@ _COURSE_CENTRES: tuple[Vec3, ...] = (
     (-8.0, -42.0, -2.0),
 )
 
+# The "hard" course mirrors the measured live gate-3->4 stall (sim_findings2
+# §12/§13): a ~7.8 m short leg into a ~110 deg turn followed by a ~30 m leg,
+# so the post-turn gate is outside the look-through cone during the whole
+# approach AND subtends only ~16 px from the turn — next-gate acquisition is
+# possible only via the floor ribbon. Opt in with --course hard.
+_HARD_COURSE_CENTRES: tuple[Vec3, ...] = (
+    (-20.0, 0.0, -1.6),
+    (-40.0, -6.0, -2.0),
+    (-52.0, -14.0, -1.8),
+    (-58.0, -19.0, -1.8),
+    (-32.1, -34.1, -2.0),
+    (-18.0, -44.0, -1.8),
+)
+
+_COURSES: dict[str, tuple[Vec3, ...]] = {
+    "default": _COURSE_CENTRES,
+    "hard": _HARD_COURSE_CENTRES,
+}
+
 _SPAWN_POS: Vec3 = (0.0, 0.0, 0.02)
 _SPAWN_RPY: Vec3 = (0.0, -0.311, -3.1406)
 _GROUND_D = 0.02          # NED down of the flat floor (measured rest pose)
@@ -115,12 +134,12 @@ def _normalize2(x: float, y: float) -> tuple[float, float]:
     return (x / n, y / n)
 
 
-def _course_normals() -> tuple[Vec3, ...]:
+def _course_normals(centres: tuple[Vec3, ...]) -> tuple[Vec3, ...]:
     """Per-gate unit normal = horizontal direction of travel through the gate
     (from the previous course point toward the next). Gates are upright."""
-    pts: list[Vec3] = [_SPAWN_POS, *_COURSE_CENTRES]
-    last = _COURSE_CENTRES[-1]
-    prev = _COURSE_CENTRES[-2]
+    pts: list[Vec3] = [_SPAWN_POS, *centres]
+    last = centres[-1]
+    prev = centres[-2]
     pts.append((2 * last[0] - prev[0], 2 * last[1] - prev[1], last[2]))
     normals = []
     for i in range(1, len(pts) - 1):
@@ -129,10 +148,25 @@ def _course_normals() -> tuple[Vec3, ...]:
     return tuple(normals)
 
 
-GATES: tuple[dict[str, Any], ...] = tuple(
-    {"id": i, "centre": c, "normal": n}
-    for i, (c, n) in enumerate(zip(_COURSE_CENTRES, _course_normals(), strict=True))
-)
+def _build_gates(centres: tuple[Vec3, ...]) -> tuple[dict[str, Any], ...]:
+    return tuple(
+        {"id": i, "centre": c, "normal": n}
+        for i, (c, n) in enumerate(zip(centres, _course_normals(centres),
+                                       strict=True))
+    )
+
+
+GATES: tuple[dict[str, Any], ...] = _build_gates(_COURSE_CENTRES)
+
+
+def select_course(name: str) -> None:
+    """Rebind the module-level course (GATES/_GATE_QUADS) to the named layout.
+    Every consumer (dynamics advancement, renderer, truth channel) reads the
+    globals at call time, but call this BEFORE FakeSim starts anyway."""
+    global _COURSE_CENTRES, GATES, _GATE_QUADS
+    _COURSE_CENTRES = _COURSES[name]
+    GATES = _build_gates(_COURSE_CENTRES)
+    _GATE_QUADS = tuple(_gate_quads(g) for g in GATES)
 
 # Gate advancement: signed distance along the gate normal flips + -> - while the
 # lateral offset from the centre is within this bound. Plane-crossing itself is
@@ -903,12 +937,15 @@ def main() -> int:
                         help="override the camera stream UDP port")
     parser.add_argument("--truth-port", type=int, default=None,
                         help="override the ground-truth side-channel UDP port")
+    parser.add_argument("--course", choices=sorted(_COURSES), default=None,
+                        help="course layout (default: [fake_sim] course key)")
     args = parser.parse_args()
 
     cfg = load_config(args.config).fake_sim
     if args.camera_port is not None:
         import dataclasses
         cfg = dataclasses.replace(cfg, camera_port=args.camera_port)
+    select_course(args.course or cfg.course)
     url = args.udp_url or cfg.udp_url
 
     sim = FakeSim(url, cfg, args.quiet, args.camera, truth_port=args.truth_port)

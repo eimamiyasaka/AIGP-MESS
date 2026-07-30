@@ -97,17 +97,19 @@ dsq_prestart_accel_ms2 = 1.5
 trace_interval_s = 0.5
 
 [perception]
-# LIVE-3391 gate geometry (sim_findings2 §12, measured 2026-07-29 via the
-# §8.4 scale regression on runs/20260729T114221Z — PROVISIONAL, one run,
-# weight ~7; re-check scale_check after every flight):
-# - inner aperture: ratio 1.028 → the assumed 1.5 m is right (within 3 %).
-# - outer boundary: ratio 0.509 → the real portal (banner top, wide checkered
-#   columns) is ~2x the VQ1 2.72 m assumption. 2.72/0.509 = 5.35.
+# LIVE-3391 gate geometry — CONFIRMED (sim_findings2 §13, settled 2026-07-29
+# by offline replay across every bundle: attempt-4's in-flight 1.62 was
+# accumulator noise, the per-leg long-baseline regression clusters at ~1.0):
+# - inner aperture: 1.5 m confirmed.
+# - outer boundary: 5.35 m — the measured apparent inner/outer ratio ~0.28
+#   times the confirmed inner (geometric closure, no dead-reckoning).
 # The ring window (aperture/outer apparent-side ratio) recentres accordingly:
 # 1.5/5.35 = 0.28 (default.toml's 0.30-0.75 window EXCLUDED the real pairs).
 gate_outer_m = 5.35
 ring_ratio_lo = 0.18
 ring_ratio_hi = 0.42
+# RibbonTracker knobs (ribbon_*) all code defaults — the cyan predicate was
+# measured on live frames (89 % of flying-leg frames segmentable).
 
 [estimation]
 # MEASURED live-3391 convention (docs/sim_findings2.md §3, camera-confirmed):
@@ -124,6 +126,12 @@ ring_ratio_hi = 0.42
 # cap, anchoring vio_anchor_*/vio_cluster_expiry_s, re-anchoring
 # vio_reanchor_s/vio_reanchor_tol_max_m, staleness vio_imu_stale_s, latency
 # vio_latency_max_s) — see src/aigp/estimation/vio.py.
+# Anchor policy since sim_findings2 §13 (the attempt-4 stall fix), all code
+# defaults: vio_anchor_range_max_m = 45, range-scaled cluster merging,
+# vio_cluster_expiry_s = 8 / vio_cluster_max = 8 (count-aware eviction), the
+# floor-relative height veto (vio_anchor_height_min/max_m — kills the "E"
+# signage decoy at ~3.5 m), the retired-anchor backstop
+# (vio_retired_radius_m) and the ribbon course-hint prior (vio_hint_*).
 gyro_signs = [-1.0, -1.0, -1.0]
 
 [planning]
@@ -139,6 +147,9 @@ gyro_signs = [-1.0, -1.0, -1.0]
 # the approach-from-below shape (approach_below_m/floor_margin_m/
 # vertical_gain/vertical_speed_max — the 20° camera up-tilt bottom-clips a
 # level approach from ~7-8 m out, measured live, sim_findings2 §12).
+# Ribbon-primary transit (§13): engage_range_m (one-way engagement), transit_*,
+# ribbon_*_s + search_min_hold_s + transit_sigma_max (blind-stack park) —
+# all code defaults, see default.toml for the full comment.
 hover_x = 0.0
 hover_y = 0.0
 hover_z = -2.0

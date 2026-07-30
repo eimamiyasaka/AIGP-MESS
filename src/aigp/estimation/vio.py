@@ -62,6 +62,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 # NOTE: aigp.estimation.__init__ defines StateEstimate BEFORE importing this
 # module, so the circular import resolves against the partially-initialised
@@ -154,6 +155,37 @@ class _AttitudeView:
         return self._vio.latest_attitude()
 
 
+@dataclass(frozen=True)
+class _FullAttitude:
+    """L-frame (datum-corrected) attitude snapshot for the corrected view."""
+    quat: Quat
+    converged: bool
+
+
+class _CorrectedAttitudeView:
+    """Read-only AttitudeSource in the vio's L frame (Rz(yaw_off) applied) —
+    what the ribbon tracker must consume: its azimuths are flown against
+    L-frame velocities, and the raw filter datum is off by the accumulated
+    gate-yaw correction."""
+
+    def __init__(self, vio: VisualInertialEstimator) -> None:
+        self._vio = vio
+
+    def update(self, vehicle_state: VehicleState) -> Any | None:
+        with self._vio._pub_lock:
+            return self._vio._published_full
+
+
+class HeadingSource(Protocol):
+    """Anything publishing a course-direction hint (duck-typed to the ribbon
+    tracker's `heading_view()`; kept structural so estimation does not import
+    perception — same reasoning as the detector's AttitudeSource). `latest()`
+    returns an object with `tangent_azimuth` [rad, world NED], `valid` and
+    `t_mono` (time.monotonic at publish) attributes, or None."""
+
+    def latest(self) -> Any | None: ...
+
+
 class VisualInertialEstimator:
     """IMU propagation + gate-detection fixes -> flyable StateEstimate.
 
@@ -162,9 +194,11 @@ class VisualInertialEstimator:
     collisions); every knob has a code default so an empty section works.
     """
 
-    def __init__(self, params: dict | None = None) -> None:
+    def __init__(self, params: dict | None = None, *,
+                 heading: HeadingSource | None = None) -> None:
         p = dict(params or {})
         self._filter = AttitudeFilter(p)
+        self._heading = heading
         self.gravity = float(p.get("gravity", 9.81))
         # Propagation noise: position drift comes from attitude error x g plus
         # accel scale/bias — sigma_v grows at qa, sigma_p integrates sigma_v.
@@ -199,12 +233,40 @@ class VisualInertialEstimator:
         self.assoc_frac = float(p.get("vio_assoc_frac", 0.05))
         self.assoc_tol_max = float(p.get("vio_assoc_tol_max_m", 6.0))
         # Anchoring: consistent-sighting requirement (never anchor on a single
-        # frame, never beyond range, never on the low-confidence decoy).
-        self.anchor_range_max_m = float(p.get("vio_anchor_range_max_m", 25.0))
+        # frame, never on the low-confidence decoy). The range cap sits at 45 m
+        # — the live gate-4 stall (sim_findings2 §13) was the old 25 m cap
+        # discarding 70 genuine sightings of a gate at ~32 m; what actually
+        # rejects far decoys is the height veto + retired backstop below, not
+        # range. The cluster merge tolerance scales with range because PnP
+        # depth scatter does (az std 3.6 deg at 32 m ~ 2 m — a flat 2 m
+        # tolerance shatters a genuine far gate into single-frame clusters).
+        self.anchor_range_max_m = float(p.get("vio_anchor_range_max_m", 45.0))
         self.anchor_min_frames = int(p.get("vio_anchor_min_frames", 3))
         self.anchor_min_conf = float(p.get("vio_anchor_min_conf", 0.15))
         self.cluster_tol_m = float(p.get("vio_anchor_cluster_tol_m", 2.0))
-        self.cluster_expiry_s = float(p.get("vio_cluster_expiry_s", 3.0))
+        self.cluster_tol_frac = float(p.get("vio_anchor_cluster_tol_frac", 0.08))
+        self.cluster_expiry_s = float(p.get("vio_cluster_expiry_s", 8.0))
+        self.cluster_max = int(p.get("vio_cluster_max", 8))
+        # Anchor-candidate vetoes (measured against the AI-GP "E" signage
+        # decoy, sim_findings2 §13). Height: gate centres sit 0.65-1.7 m above
+        # the pad-level floor live (fake_sim up to 2.4), the decoy at ~3.5 m —
+        # floor-relative height is the decoy discriminator (confidence is NOT:
+        # decoy 0.44 vs gate 0.41). The ceiling splits the 2.4/3.5 gap: real
+        # gates keep drift margin, the decoy stays out. The z datum stays
+        # roughly floor-true because every anchor in the chain is a real gate.
+        self.anchor_height_min_m = float(p.get("vio_anchor_height_min_m", -0.5))
+        self.anchor_height_max_m = float(p.get("vio_anchor_height_max_m", 3.0))
+        # Visited backstop: reject candidates near RETIRED anchors (and the
+        # pad) — kills back-face re-sightings of the just-passed gate and
+        # start-area clutter. Deliberately smaller than the 7.7 m minimum
+        # measured gate spacing; it must never veto a genuine short-leg next
+        # gate, so it does NOT try to catch the decoy (6.4 m out — height
+        # does that).
+        self.retired_radius_m = float(p.get("vio_retired_radius_m", 5.0))
+        # Course-hint prior: when a heading source (ribbon tangent) is fresh
+        # and several candidates survive the vetoes, prefer those down-course.
+        self.hint_cone_rad = float(p.get("vio_hint_cone_rad", 1.05))
+        self.hint_max_age_s = float(p.get("vio_hint_max_age_s", 1.0))
         # Re-anchoring: the association cap creates a deadlock without this —
         # an anchor wrong (or a datum drifted) beyond the cap rejects every
         # genuine sighting into clusters, and clusters only promote at a
@@ -222,9 +284,17 @@ class VisualInertialEstimator:
         # timebase mismatch, so the clamp itself can afford to be generous.
         self.latency_max_s = float(p.get("vio_latency_max_s", 0.3))
 
-        # Attitude snapshot published for the vision thread.
+        # Attitude snapshots published for the vision thread: the raw filter
+        # estimate (gravity-true; what the detector's corner ordering needs —
+        # yaw-invariant) and the DATUM-CORRECTED quat (Rz(yaw_off) applied;
+        # what anything producing L-frame directions needs). The ribbon
+        # tracker MUST use the corrected one: its azimuths are consumed
+        # against L-frame velocities, and the raw filter datum is off by the
+        # accumulated gate-yaw correction — measured as a straight transit
+        # ~4 m beside the ribbon line (missed gate) on the hard course.
         self._pub_lock = threading.Lock()
         self._published: AttitudeEstimate | None = None
+        self._published_full: Any | None = None
 
         # Local-frame state (loop thread only).
         self._initialised = False
@@ -249,6 +319,8 @@ class VisualInertialEstimator:
         self._race_index: int | None = None
         # Prefer promoting candidates BEYOND the just-passed gate's plane.
         self._prev_plane: tuple[Vec3, Vec3] | None = None  # (point, normal)
+        # Retired anchor positions (+ the pad origin) for the visited backstop.
+        self._retired: list[Vec3] = [(0.0, 0.0, 0.0)]
 
         self._fix_t_us: int | None = None
         self._reanchor_t_us = 0        # cooldown so re-anchoring cannot oscillate
@@ -269,6 +341,10 @@ class VisualInertialEstimator:
 
     def attitude_view(self) -> _AttitudeView:
         return _AttitudeView(self)
+
+    def corrected_attitude_view(self) -> _CorrectedAttitudeView:
+        """L-frame attitude (yaw datum corrected) — for the ribbon tracker."""
+        return _CorrectedAttitudeView(self)
 
     def latest_attitude(self) -> AttitudeEstimate | None:
         with self._pub_lock:
@@ -331,6 +407,9 @@ class VisualInertialEstimator:
             self._try_reanchor()
         # Yaw corrections change q_full; rebuild for the emitted estimate.
         q_full = _quat_mul(_yaw_quat(self._yaw_off), att.quat)
+        with self._pub_lock:
+            self._published_full = _FullAttitude(quat=q_full,
+                                                 converged=att.converged)
 
         # IMU staleness by wall clock since the last NEW sample: the snapshot's
         # imu_time_us cannot detect a dead stream (it freezes along with the
@@ -521,12 +600,16 @@ class VisualInertialEstimator:
         n_h = math.hypot(n_world[0], n_world[1])
         nx, ny = (n_world[0] / n_h, n_world[1] / n_h) if n_h > 0.3 else (0.0, 0.0)
         self._expire_clusters()
+        tol = max(self.cluster_tol_m, self.cluster_tol_frac * rng)
         for c in self._clusters:
-            if math.dist(g_meas, c.mean()) < self.cluster_tol_m:
+            if math.dist(g_meas, c.mean()) < tol:
                 c.add(g_meas, nx, ny, self._t_us)
                 return
-        if len(self._clusters) >= 4:
-            self._clusters.remove(min(self._clusters, key=lambda c: c.last_t_us))
+        if len(self._clusters) >= self.cluster_max:
+            # Evict the weakest first (fewest sightings, oldest tie-break) —
+            # scan clutter must never churn out a well-supported gate cluster.
+            self._clusters.remove(
+                min(self._clusters, key=lambda c: (c.count, c.last_t_us)))
         self._clusters.append(_Cluster(g_meas, nx, ny, self._t_us))
 
     def _expire_clusters(self) -> None:
@@ -535,11 +618,40 @@ class VisualInertialEstimator:
         horizon = self._t_us - int(self.cluster_expiry_s * 1e6)
         self._clusters = [c for c in self._clusters if c.last_t_us >= horizon]
 
+    def _anchor_candidate_ok(self, mean: Vec3) -> bool:
+        """Hard vetoes for anchor/re-anchor candidates (sim_findings2 §13).
+
+        Height: floor-relative (pad datum, NED z up-negative) — gates measure
+        0.65-1.7 m, the "E" signage decoy ~3.5 m; this is the decoy
+        discriminator (confidence measured useless: 0.44 vs 0.41). Visited:
+        anything near a retired anchor or the pad is a back-face re-sighting
+        or start-area clutter; the radius stays below the 7.7 m minimum gate
+        spacing so a genuine short-leg next gate can never be vetoed.
+        """
+        h = -mean[2]
+        if not (self.anchor_height_min_m <= h <= self.anchor_height_max_m):
+            return False
+        return all(math.dist(mean, r) > self.retired_radius_m
+                   for r in self._retired)
+
     def _try_anchor(self) -> None:
         self._expire_clusters()
-        ready = [c for c in self._clusters if c.count >= self.anchor_min_frames]
+        ready = [c for c in self._clusters
+                 if c.count >= self.anchor_min_frames
+                 and self._anchor_candidate_ok(c.mean())]
         if not ready:
             return
+        # Course-hint prior (soft): with several survivors and a fresh ribbon
+        # tangent, prefer candidates down-course — measured attempt 4: decoy
+        # 73 deg off the ribbon direction, the real gate right on it.
+        hint = self._fresh_hint()
+        if hint is not None and len(ready) > 1:
+            aligned = [c for c in ready
+                       if abs(_wrap_pi(math.atan2(c.mean()[1] - self._p[1],
+                                                  c.mean()[0] - self._p[0])
+                                       - hint)) <= self.hint_cone_rad]
+            if aligned:
+                ready = aligned
         if self._prev_plane is not None:
             point, normal = self._prev_plane
             beyond = [c for c in ready
@@ -548,6 +660,17 @@ class VisualInertialEstimator:
             if beyond:
                 ready = beyond
         self._anchor_from(max(ready, key=lambda c: c.count))
+
+    def _fresh_hint(self) -> float | None:
+        """Ribbon tangent azimuth if the heading source has a fresh estimate."""
+        if self._heading is None:
+            return None
+        est = self._heading.latest()
+        if est is None or not getattr(est, "valid", False):
+            return None
+        if time.monotonic() - est.t_mono > self.hint_max_age_s:
+            return None
+        return float(est.tangent_azimuth)
 
     def _anchor_from(self, best: _Cluster) -> None:
         mean = best.mean()
@@ -595,7 +718,8 @@ class VisualInertialEstimator:
                   self.reanchor_tol_max)
         ready = [c for c in self._clusters
                  if c.count >= self.anchor_min_frames
-                 and math.dist(c.mean(), anchor.pos) <= tol]
+                 and math.dist(c.mean(), anchor.pos) <= tol
+                 and self._anchor_candidate_ok(c.mean())]
         if not ready:
             return
         self._reanchor_t_us = self._t_us
@@ -606,6 +730,9 @@ class VisualInertialEstimator:
         if self._anchor is not None:
             a = self._anchor
             self._prev_plane = (tuple(a.pos), (math.cos(a.yaw), math.sin(a.yaw), 0.0))
+            self._retired.append(tuple(a.pos))
+            if len(self._retired) > 16:
+                self._retired.pop(0)
         self._anchor = None
         self._prev_fix.clear()
         self._try_anchor()

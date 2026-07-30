@@ -26,7 +26,7 @@ import time
 from aigp.comms.vision_bridge import VisionBridge
 from aigp.control import CascadeRateController
 from aigp.estimation import VisualInertialEstimator
-from aigp.perception import GateDetector
+from aigp.perception import GateDetector, RibbonPerception, RibbonTracker
 from aigp.pipeline import DetectionRelay
 from aigp.planning import GateRelativePlanner, Setpoint
 from test_vio_full_course import (  # noqa: F401 (fixture)
@@ -56,10 +56,14 @@ def _unit(v):
 def test_full_course_planner_flies_with_miss_and_dropout(camera_sim):  # noqa: F811
     bridge, truth, cam_port = camera_sim
 
-    vio = VisualInertialEstimator(dict(LIVE_ESTIMATION))
+    # The flight configuration (vq2.py wiring): ribbon tracker shared by the
+    # planner (transit guidance) and the estimator (anchor-selection hint).
+    ribbon = RibbonTracker({})
+    vio = VisualInertialEstimator(dict(LIVE_ESTIMATION))   # hint unwired (§13.5)
+    ribbon.bind_attitude(vio.corrected_attitude_view())
     detector = GateDetector({}, attitude=vio.attitude_view())
-    relay = DetectionRelay(detector)
-    planner = GateRelativePlanner({})
+    relay = DetectionRelay(RibbonPerception(ribbon, detector))
+    planner = GateRelativePlanner({}, ribbon=ribbon.heading_view())
     ctl = CascadeRateController(dict(LIVE_CONTROL))
 
     blackout_until = [0.0]

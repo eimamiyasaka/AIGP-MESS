@@ -40,6 +40,21 @@ yaw scan. A plane crossed (by the estimate) without an index increment within
 a grace window is a MISS: brake back to the approach point at reduced speed,
 re-approach slower; bounded retries, then a reasoned abort (`abort_reason`),
 which Phase 6's mission consumes.
+
+Ribbon-primary transit (sim_findings2 §13): with a ``ribbon=`` heading source
+(the RibbonTracker's view), the planner follows the course ribbon BETWEEN
+gates — the TRANSIT state — and gate pursuit owns the terminal approach
+(anchor fresh AND within ``engage_range_m``; engagement is one-way — a fresh
+anchor always beats the ribbon). Transit flies pure pursuit of the look-ahead
+bearing (converges cross-track; a raw tangent never would), holds
+``transit_alt_m`` above the pad, yaws along the tangent so the camera looks
+down-course (feeding the estimator's clusters and its anchor-selection hint),
+and derates speed on fix health — the ribbon closes heading, not velocity,
+and velocity is unobservable blind. Coast survives as the through-gate
+open-loop crossing (the ribbon under the drone is below the FOV exactly
+there); search seeds its scan from the last ribbon tangent instead of a blind
+360° and can exit to transit on a sustained ribbon alone. ``ribbon=None``
+preserves the legacy Phase 5 behaviour exactly.
 """
 
 from __future__ import annotations
@@ -47,6 +62,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable
+from typing import Any, Protocol
 
 from aigp.estimation import StateEstimate
 from aigp.planning import Setpoint
@@ -54,13 +70,24 @@ from aigp.state.vehicle_state import VehicleState
 
 Vec3 = tuple[float, float, float]
 
-# States (exposed via .state for tests/telemetry).
+# States (exposed via .state for tests/telemetry). The mission string-compares
+# "takeoff" and "search" only; every other name reads as normal racing.
 TAKEOFF = "takeoff"
+TRANSIT = "transit"
 PURSUE = "pursue"
 COAST = "coast"
 SEARCH = "search"
 MISS_RETURN = "miss_return"
 ABORT = "abort"
+
+
+class RibbonSource(Protocol):
+    """Anything publishing ribbon headings (duck-typed to the RibbonTracker's
+    `heading_view()`; structural so planning does not import perception).
+    `latest()` returns an object with `tangent_azimuth`, `lookahead_azimuth`
+    [rad, world NED], `valid` and `t_mono` attributes, or None."""
+
+    def latest(self) -> Any | None: ...
 
 
 def _wrap_pi(a: float) -> float:
@@ -79,9 +106,11 @@ class GateRelativePlanner:
     """
 
     def __init__(self, config: dict | None = None, *,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 ribbon: RibbonSource | None = None) -> None:
         cfg = dict(config or {})
         self._clock = clock
+        self._ribbon = ribbon
         # Aim-point geometry (validated shape: 4 m approach, 5 m through,
         # switch at 4.5 m — before the approach point's own distance).
         self.approach_offset_m = float(cfg.get("approach_offset_m", 4.0))
@@ -157,6 +186,36 @@ class GateRelativePlanner:
         # horizontal components carry the remaining speed budget.
         self.vertical_gain = float(cfg.get("vertical_gain", 1.5))       # [1/s]
         self.vertical_speed_max = float(cfg.get("vertical_speed_max", 1.2))
+        # Ribbon-primary transit (no-ops with ribbon=None). Pursue owns the
+        # terminal approach: transit engages it inside engage_range_m on a
+        # fresh fix, and once engaged pursue keeps the anchor (no range
+        # disengage — see the note in _pursue). Transit speed derates on fix
+        # age with its own, more tolerant knee — blind transit is the design
+        # case, the ribbon keeps heading closed-loop while velocity stays
+        # open-loop.
+        self.engage_range_m = float(cfg.get("engage_range_m", 18.0))
+        self.transit_speed = float(cfg.get("transit_speed", 2.5))
+        self.transit_alt_m = float(cfg.get("transit_alt_m", 1.5))
+        self.transit_fix_age_slow_s = float(cfg.get("transit_fix_age_slow_s", 2.0))
+        # A transit that never sees a gate is bounded: hand to search (which
+        # the mission's recover budget times) rather than ride the ribbon
+        # forever on a drifting velocity estimate.
+        self.transit_gate_timeout_s = float(cfg.get("transit_gate_timeout_s", 20.0))
+        self.ribbon_fresh_s = float(cfg.get("ribbon_fresh_s", 0.7))
+        # Search exits to transit only on SUSTAINED ribbon validity after a
+        # minimum hold — an instant exit re-launches translation before the
+        # hold damps velocity, and can oscillate with transit's stale entry.
+        self.ribbon_reacquire_s = float(cfg.get("ribbon_reacquire_s", 0.5))
+        self.search_min_hold_s = float(cfg.get("search_min_hold_s", 1.0))
+        self.ribbon_seed_max_age_s = float(cfg.get("ribbon_seed_max_age_s", 5.0))
+        # A "valid" ribbon is NOT evidence the estimator is sane — the ribbon
+        # closes heading only, and a search->transit exit on ribbon alone
+        # oscillates the pair forever on a blind stack (measured in the first
+        # hard-course run: sigma pegged at 15, true velocity unbounded, and
+        # the flapping even defeats the mission's continuous-search recover
+        # budget). The exit additionally requires sigma below this bound, so
+        # a blind planner parks in search and the mission stops the flight.
+        self.transit_sigma_max = float(cfg.get("transit_sigma_max", 8.0))
 
         self.state = TAKEOFF
         self.abort_reason: str | None = None
@@ -174,6 +233,9 @@ class GateRelativePlanner:
         self._last_vel: Vec3 = (0.0, 0.0, 0.0)   # last commanded velocity (coast)
         self._last_yaw = 0.0
         self._last_setpoint: Setpoint | None = None
+        self._last_ribbon: Any | None = None     # last VALID estimate (scan seed)
+        self._ribbon_seen_since: float | None = None  # search reacquire dwell
+        self._anchorless_since: float | None = None   # transit gate timeout
 
     # ---- Planner protocol -------------------------------------------------------
 
@@ -202,8 +264,16 @@ class GateRelativePlanner:
             if self.state == MISS_RETURN:
                 self._enter(PURSUE, now)
 
+        # Cache the last VALID ribbon estimate for search-scan seeding (it may
+        # be consumed several seconds after the ribbon left view).
+        rb = self._ribbon.latest() if self._ribbon is not None else None
+        if rb is not None and getattr(rb, "valid", False):
+            self._last_ribbon = rb
+
         if self.state == TAKEOFF:
             sp = self._takeoff(estimate, now)
+        elif self.state == TRANSIT:
+            sp = self._transit(estimate, now)
         elif self.state == PURSUE:
             sp = self._pursue(estimate, now)
         elif self.state == COAST:
@@ -244,27 +314,99 @@ class GateRelativePlanner:
         settled = (math.dist(est.position, target) < self.takeoff_tol_m
                    and _norm(est.velocity) < 0.6)
         if settled or now - self._state_since > self.takeoff_timeout_s:
+            # Transit is only ever entered on a FRESH ribbon (the invariant
+            # that keeps the state graph cycle-free within a tick).
+            if (self._ribbon is not None and not self._engageable(est)
+                    and self._ribbon_fresh(now) is not None):
+                self._enter(TRANSIT, now)
+                return self._transit(est, now)
             self._enter(PURSUE, now)
             return self._pursue(est, now)
         return Setpoint(position=target, yaw=self._origin_yaw,
                         max_speed=self.takeoff_speed)
 
+    def _transit(self, est: StateEstimate, now: float) -> Setpoint:
+        """Ribbon-primary inter-gate guidance: pure pursuit of the look-ahead
+        bearing at transit altitude, yaw down-course. Pursue takes over inside
+        the engage envelope; a stale ribbon degrades to coast/search."""
+        if self._engageable(est):
+            self._anchorless_since = None
+            self._enter(PURSUE, now)
+            return self._pursue(est, now)
+        # Blind-stack park applies to transit itself, not only the search
+        # exit: a held (stale) anchor keeps the anchorless timer silent, and
+        # the first hard-course run rode a "valid" ribbon for 15 s at pegged
+        # sigma while the true velocity ran away. Health, not anchor
+        # presence, is what bounds blind transit.
+        if est.position_sigma_m > self.transit_sigma_max:
+            self._anchorless_since = None
+            self._enter_search(est, now)
+            return self._search(est, now)
+        if est.gate_position is None:
+            if self._anchorless_since is None:
+                self._anchorless_since = now
+            elif now - self._anchorless_since > self.transit_gate_timeout_s:
+                self._anchorless_since = None
+                self._enter_search(est, now)
+                return self._search(est, now)
+        else:
+            self._anchorless_since = None
+        rb = self._ribbon_fresh(now)
+        if rb is None:
+            # Ribbon gone: the through-gate crossing keeps its open-loop coast
+            # if we are moving with a recent anchor; otherwise stop and scan.
+            if self._had_anchor and _norm(self._last_vel) >= self.min_speed:
+                self._enter(COAST, now)
+                return self._coast(est, now)
+            self._enter_search(est, now)
+            return self._search(est, now)
+
+        p = est.position
+        aim_z = ((self._origin[2] if self._origin is not None else 0.0)
+                 - self.transit_alt_m)
+        aim = (p[0] + 5.0 * math.cos(rb.lookahead_azimuth),
+               p[1] + 5.0 * math.sin(rb.lookahead_azimuth),
+               aim_z)
+        speed = self._health_speed(est, self.transit_speed,
+                                   fix_age_slow_s=self.transit_fix_age_slow_s)
+        vel = self._vel_towards_zfirst(p, aim, speed)
+        return Setpoint(position=aim, yaw=rb.tangent_azimuth,
+                        max_speed=speed, velocity=vel)
+
     def _pursue(self, est: StateEstimate, now: float) -> Setpoint:
         if est.gate_position is None or est.gate_normal is None:
-            # Anchor gap: through-gate handover or lost acquisition.
+            # Anchor gap: through-gate handover or lost acquisition. COAST
+            # first, always — the proven open-loop crossing. Handing straight
+            # to transit on a single fresh ribbon reading measurably rode a
+            # degenerate post-crossing tangent away from the course (§13.5);
+            # coast promotes to transit only after SUSTAINED ribbon validity.
             if self._had_anchor:
                 self._enter(COAST, now)
+                self._ribbon_seen_since = None
                 return self._coast(est, now)
             self._enter_search(est, now)
             return self._search(est, now)
         self._had_anchor = True
 
-        if est.fix_age_s is not None and est.fix_age_s > self.fix_timeout_s:
-            self._enter_search(est, now)
-            return self._search(est, now)
-
         g, n, p = est.gate_position, est.gate_normal, est.position
         d = sum((pi - gi) * ni for pi, gi, ni in zip(p, g, n, strict=True))
+        # NOTE deliberately no range-based hand-BACK to transit: a fresh
+        # anchor is a direct measurement of the gate and always beats the
+        # ribbon. A disengage-by-range rule measurably compounded a transit
+        # corner-cut (est drift grew the range mid-approach, pursue abandoned
+        # the good anchor, the cut worsened). Engagement gating lives only on
+        # the transit->pursue side (`engage_range_m`).
+
+        # Blind pursuit is abandoned only OUTSIDE the switch distance. Inside
+        # it the fix gap IS the through-gate blind zone (the camera up-tilt
+        # loses the gate ~4.5 m out — at low speed the gap outlives any
+        # timeout), and a search-hold mid-crossing parks the drone against the
+        # frame: measured gate clip -> tumble -> 6 kg*m/s strike on the slow
+        # scale run. The miss logic below covers the overshoot case.
+        if (est.fix_age_s is not None and est.fix_age_s > self.fix_timeout_s
+                and d < -self.switch_distance_m):
+            self._enter_search(est, now)
+            return self._search(est, now)
 
         # Miss detection: the estimate says the plane is behind us but the
         # index has not incremented within the grace window. The race status
@@ -306,8 +448,26 @@ class GateRelativePlanner:
 
     def _coast(self, est: StateEstimate, now: float) -> Setpoint:
         if est.gate_position is not None:
+            if (self._ribbon is not None and not self._engageable(est)
+                    and self._ribbon_fresh(now) is not None):
+                self._enter(TRANSIT, now)
+                return self._transit(est, now)
             self._enter(PURSUE, now)
             return self._pursue(est, now)
+        if (self._ribbon is not None and self._ribbon_fresh(now) is not None
+                and est.position_sigma_m <= self.transit_sigma_max):
+            # The ribbon reappeared (post-crossing it re-enters the FOV a few
+            # metres out). Require SUSTAINED validity before riding it — a
+            # single reading at the crossing can be a degenerate fit of the
+            # bend/adjacent leg (measured: 4 s of transit away from the
+            # course, §13.5). Until then keep the proven open-loop coast.
+            if self._ribbon_seen_since is None:
+                self._ribbon_seen_since = now
+            elif now - self._ribbon_seen_since >= self.ribbon_reacquire_s:
+                self._enter(TRANSIT, now)
+                return self._transit(est, now)
+        else:
+            self._ribbon_seen_since = None
         if now - self._state_since > self.coast_timeout_s:
             self._enter_search(est, now)
             return self._search(est, now)
@@ -325,12 +485,43 @@ class GateRelativePlanner:
         self._enter(SEARCH, now)
         self._hold_pos = est.position
         self._hold_yaw = est.attitude_rpy[2]
+        self._ribbon_seen_since = None
+        # Seed the scan from the last ribbon tangent: the course direction is
+        # a measured prior, a blind 360° at 0.5 rad/s costs a 12.6 s
+        # revolution (the attempt-4 stall spent 17 s scanning).
+        if (self._last_ribbon is not None
+                and now - self._last_ribbon.t_mono < self.ribbon_seed_max_age_s):
+            self._hold_yaw = self._last_ribbon.tangent_azimuth
 
     def _search(self, est: StateEstimate, now: float) -> Setpoint:
         if (est.gate_position is not None and est.fix_age_s is not None
                 and est.fix_age_s < self.fix_reacquire_s):
+            # The transit choice needs the sigma bound too: right after a
+            # blackout the FIRST fresh fix arrives while sigma is still wide,
+            # and transit's blind-stack park would bounce straight back here
+            # (measured: same-tick search<->transit recursion). Pursue is the
+            # terminal fallback at any sigma.
+            if (self._ribbon is not None and not self._engageable(est)
+                    and self._ribbon_fresh(now) is not None
+                    and est.position_sigma_m <= self.transit_sigma_max):
+                self._enter(TRANSIT, now)
+                return self._transit(est, now)
             self._enter(PURSUE, now)
             return self._pursue(est, now)
+        # Sustained ribbon can end a search (dwell first — velocity must damp
+        # toward the hover before a new translation leg launches) but ONLY
+        # while the estimator is still sane (constructor comment): a blind
+        # stack must park here for the mission's recover budget.
+        if (self._ribbon is not None and self._ribbon_fresh(now) is not None
+                and est.position_sigma_m <= self.transit_sigma_max):
+            if self._ribbon_seen_since is None:
+                self._ribbon_seen_since = now
+            elif (now - self._ribbon_seen_since >= self.ribbon_reacquire_s
+                    and now - self._state_since >= self.search_min_hold_s):
+                self._enter(TRANSIT, now)
+                return self._transit(est, now)
+        else:
+            self._ribbon_seen_since = None
         yaw = self._hold_yaw
         dt = now - self._state_since - self.scan_delay_s
         if dt > 0.0:
@@ -380,13 +571,37 @@ class GateRelativePlanner:
 
     # ---- guidance helpers -------------------------------------------------------
 
-    def _health_speed(self, est: StateEstimate, base: float) -> float:
+    def _ribbon_fresh(self, now: float) -> Any | None:
+        """The latest ribbon estimate iff valid and fresh, else None."""
+        if self._ribbon is None:
+            return None
+        rb = self._ribbon.latest()
+        if rb is None or not getattr(rb, "valid", False):
+            return None
+        if now - rb.t_mono > self.ribbon_fresh_s:
+            return None
+        return rb
+
+    def _engageable(self, est: StateEstimate) -> bool:
+        """A terminal approach is on: fresh fix on an anchor inside the engage
+        range. (With ribbon=None the range is treated as infinite — legacy.)"""
+        if est.gate_position is None or est.gate_normal is None:
+            return False
+        if est.fix_age_s is None or est.fix_age_s >= self.fix_reacquire_s:
+            return False
+        if self._ribbon is None:
+            return True
+        return math.dist(est.position, est.gate_position) <= self.engage_range_m
+
+    def _health_speed(self, est: StateEstimate, base: float, *,
+                      fix_age_slow_s: float | None = None) -> float:
         """Scale a speed down on vision health. fix_age None = never fixed."""
+        knee = self.fix_age_slow_s if fix_age_slow_s is None else fix_age_slow_s
         health = 1.0
         if est.fix_age_s is None:
             health = 0.0
-        elif est.fix_age_s > self.fix_age_slow_s:
-            health = min(health, self.fix_age_slow_s / est.fix_age_s)
+        elif est.fix_age_s > knee:
+            health = min(health, knee / est.fix_age_s)
         if est.position_sigma_m > self.sigma_slow_m:
             health = min(health, self.sigma_slow_m / est.position_sigma_m)
         return max(self.min_speed, base * health)

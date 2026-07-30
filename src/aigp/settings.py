@@ -63,6 +63,9 @@ class FakeSimConfig:
     # Ground-truth side channel (tests/dev only — flight code must never read it).
     truth_port: int = 5601
     truth_hz: float = 60.0
+    # Course layout: "default" (8 gates) or "hard" (the live gate-3->4 stall
+    # geometry — blind ~110 deg turn + 30 m leg, ribbon-only acquisition).
+    course: str = "default"
 
 
 @dataclass(frozen=True)

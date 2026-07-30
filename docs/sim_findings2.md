@@ -162,14 +162,17 @@ output maps phases to `sim_boot_time_ms`.
 ## 8. OPEN items (need the sim UI / organisers — not measurable over MAVLink)
 
 1. How a **Training** vs **Competitive** flight is started; whether resets are
-   available in each; any visible attempt limit; run cap; leaderboard display.
-2. Whether a UI-started flight transmits track data (§2).
+   available in each; run cap; leaderboard display. **Attempt limit CLOSED
+   (§13.4): spec §9.4 grants unlimited attempts.**
+2. Whether a UI-started flight transmits track data (§2). **CLOSED (§13.4):
+   spec §9.3 blocks GATE_INFO from Phase 2 — it will not, by rule.**
 3. Total gate count / course length (§5) — falls out of the first full flight
    if not shown in the UI.
-4. Absolute gate size (§2) — assumed 2.72 m outer / 1.5 m inner until the
-   Phase 3/4 scale check. **The check is now built and validated offline (§9);
-   the real-sim measurement runs with the first Phase 7 flight.**
+4. Absolute gate size (§2). **CLOSED (§13.1): inner 1.5 m / outer 5.35 m
+   confirmed by offline replay across all bundles.**
 5. Updated technical spec — still unpublished; plan2's resolution table stands.
+6. The mid-flight `active_gate_index` 2 → 0 reset (§13.2) — what re-racks a
+   race without a reset command?
 
 ## 9. Phase 4 notes (2026-07-29, offline — measured on fake_sim v3, not the live sim)
 
@@ -451,11 +454,158 @@ NEXT-GATE ACQUISITION, i.e. perception, not flight:**
   with identical inner config. Candidate contaminations: the new vertical
   maneuvering in the dead-reckoned denominator, or mis-tagged squares under
   the recentred ring window. Needs a controlled measurement as part of the
-  perception work before further geometry corrections.
+  perception work before further geometry corrections. **RESOLVED in §13.1:
+  the 1.62 was accumulator noise; inner 1.5 / outer 5.35 confirmed.**
 - Course knowledge gained: after the ~7.7 m gate-2→3 straight, the course
   turns HARD LEFT to gate 4 — a turn sharper than anything fake_sim v3's
   course exercises, with the next gate outside the camera's look-through
   cone during the prior approach.
+
+## 13. Scale settled, attempt-4 forensics, and the ribbon architecture (2026-07-29, live + offline)
+
+Follow-up session to §12: two slow "scale-settling" Training runs
+(`runs/20260729T165726Z`, `20260729T165859Z`, `config/scale_run.toml` since
+deleted), offline replay of every bundle, frame-level forensics of the
+attempt-4 scan window, and the resulting stack rework.
+
+### 13.1 The gate-size question is SETTLED: inner 1.5 m, outer 5.35 m
+
+- **The in-flight §8.4 accumulator is a high-variance, timing-fragile
+  instrument.** Replaying attempt 4's own telemetry + frames offline
+  (`tools/replay_vio.py`, capture-time stamps instead of flight
+  vision-thread latency) reproduces its weight but not its ratio: the
+  in-flight 1.6247 becomes 1.06. Per-leg long-baseline re-pairing (pairs
+  gated on ≥ 0.5 m of dead-reckoned range change, ≤ 3 s windows) across the
+  two clean 3 m/s bundles gives leg ratios 0.64/1.51/1.30/1.08/0.50 — mean
+  ≈ 1.0, scatter ±0.4. A true 1.62 is rejected at ~3σ. **The §12 1.62 was
+  accumulator noise; keep `gate_side_m = 1.5`.**
+- **Outer = 5.35 m closes geometrically**: the measured apparent inner/outer
+  ratio ≈ 0.28 times the confirmed 1.5 m inner — no dead-reckoning involved.
+- **The metric is INVALID below ~3 m/s.** At 1.5 m/s the dead-reckoned
+  denominator diverges (accel-only drift grows ~t² while true motion accrues
+  half as fast): run 2's gate-1 leg closed PnP range 17.3→3.0 m while the DR
+  range GREW 20.5→31.0 m. Slow flight is the WRONG instrument for scale.
+  Read future `scale_check` blocks only from ≥ 3 m/s runs, and prefer the
+  replay's long-baseline form.
+
+### 13.2 What the slow runs measured instead (both terminated early)
+
+- **fix_timeout mid-crossing crash (run `165859Z`)**: at 1.5 m/s the
+  through-gate blind window outlives `fix_timeout_s = 4.0`, and the planner
+  abandoned pursuit into a search-hold INSIDE the blind zone at gate 2 —
+  hold against the frame, 0.5 kg·m/s clip, blind tumble, 6.0 kg·m/s strike.
+  Run 1 hit the same mechanism twice and got lucky. **Fixed**: the
+  abandonment now applies only outside the switch distance
+  (`gate_relative.py`; regression test in `test_gate_relative_planner.py`).
+- **Race-index reset anomaly (OPEN)**: run 2's `active_gate_index` went
+  2 → 0 at 17:59:31, BEFORE the terminal strike, while flying blind after
+  floor scrapes. Something re-racked the race mid-flight (crash detection?
+  course departure?). Unexplained — watch for it in future bundles.
+- Constant threat-1 scrape spam on the low gate-0 leg (the below-approach
+  aim rides `floor_margin_m` above the pad) — contact accels also poison
+  the scale denominator (§13.1).
+
+### 13.3 Attempt-4 scan forensics: the detector saw everything, the policy discarded it
+
+World-frame clustering of all 448 search-window frames (attitude replayed
+from telemetry, detections rotated through capture-time attitude):
+
+| object | sightings | world az (std) | range | height above floor | conf p50 |
+|---|---|---|---|---|---|
+| **real gate 4** | 70 (one 2.4 s window/scan rev) | −93.1° (3.6°) | ~32 m | ~1.7 m | 0.41 |
+| **"E" signage decoy** | 87 | −166° (<0.6°) | 29–36 m | ~3.5 m | 0.44–0.46 |
+| far down-course gates | 17 | −43°…−59° | 49–58 m | elevated | 0.15–0.20 |
+
+Frame-verified (the −93° object is a red gate WITH the ribbon arcing to it;
+the −166° object is the Station-22 AI-GP sign). Consequences:
+
+- The stall was the estimator's 25 m anchor cap (`vio.py`), not detector
+  blindness — every gate-4 sighting was discarded before clustering.
+- **Naively raising the cap would have anchored the DECOY**: first-ready
+  (2.8 s earlier), more sightings, HIGHER confidence, and the beyond-plane
+  preference is vacuous on a hard-left turn (everything is behind the old
+  plane). Confidence cannot discriminate (0.44 vs 0.41). **Floor-relative
+  height can** (3.5 m vs 0.65–1.7 m) — the decoy discriminator.
+- Gate 4 sits at a ~100° left turn, ~30 m leg; the far gates line the
+  return side of the hangar.
+
+### 13.4 Spec closures (260624_Technical_Spec_0003.pdf, p.12 — re-read)
+
+- **§9.3 lists ATTITUDE, LOCAL_POSITION_NED, ODOMETRY and GATE_INFO as
+  blocked "Starting in Phase 2"** — the §1/§2 telemetry blackout and the
+  absent track data were spec'd all along (3390 simply hadn't enforced it).
+  Closes §8 item 2: a UI-started flight will NOT transmit track data.
+- **§9.4: "Contestants are permitted an unlimited number of attempts to set
+  their fastest time."** Closes §8 item 1's attempt-limit question; best-of-N
+  in plan2 Phase 8 stands. Team-centric scoring, best single time counts.
+
+### 13.5 Ribbon-primary transit (the architecture change)
+
+The blue floor ribbon traces the racing line through every gate and is the
+one camera feature that says where the course goes NEXT. Measured: cyan
+dominance `min(B,G) − R > 40` segments it in 89 % of flying-leg frames
+(38 % during the ceiling-staring scan hover); on the attempt-4 frames the
+tracker validates 56 % overall with a structured tangent trace. New stack
+(offline-validated; owner decision — ribbon PRIMARY for transit):
+
+- **`RibbonTracker`** (`aigp.perception.ribbon`): scale-free normalized-
+  ground-coordinate fit (direction exact, unknown height scale never used),
+  far-segment band, PCA tangent + look-ahead bearing; published snapshot
+  consumed by the planner (`ribbon=`) and the estimator (`heading=`).
+- **Planner `transit` state** (`gate_relative.py`): between gates the drone
+  pure-pursues the ribbon look-ahead at `transit_alt_m`, yaw down-course;
+  gate pursuit owns only the terminal approach (engage 18 m; one-way —
+  a fresh anchor always beats the ribbon). The tracker fits a LOCAL ball
+  at the nearest visible ribbon point: any fit reaching other legs reads a
+  chord of the polyline and corner-cuts (measured ~26° on the hard course).
+  Search seeds its scan from the last ribbon tangent.
+  **Blind-stack park**: a "valid" ribbon proves nothing about estimator
+  sanity (constant pixel-width rendering keeps it "visible" from anywhere) —
+  the first hard-course run flapped search↔transit forever on a σ=15 stack,
+  defeating even the mission's continuous-search recover budget; the
+  search→transit exit now also requires `position_sigma_m ≤
+  transit_sigma_max` so a blind planner parks and the mission stops it.
+- **Estimator anchor policy** (`vio.py`): range cap 25→45 m, range-scaled
+  cluster merging (8 %·range), expiry 3→8 s, cluster cap 4→8 with
+  count-aware eviction, and anchor-candidate vetoes — floor-relative height
+  window (the decoy killer), retired-anchor backstop (5 m; deliberately
+  below the 7.7 m minimum gate spacing — it rejects back-face re-anchors,
+  NOT the decoy). The ribbon course-hint prior (±60° cone) is implemented
+  but UNWIRED: with it on, the hard-course gate-0 crossing measurably
+  degraded (A/B isolated), and the go/no-go replay passes without it —
+  re-evaluate before wiring.
+  **Go/no-go replay passed**: against the attempt-4 bundle the new policy
+  anchors a gate-height object at the real gate-4 geometry during the
+  previously-dead scan window; the decoy never anchors.
+- **fake_sim `--course hard`**: 6 gates mirroring the live course (close
+  gate 0 like the live 10.7 m, a ~28 m acquisition leg, 7.8 m short leg →
+  ~110° turn → 30 m leg, post-turn gate outside the look-through cone at
+  ~16 px). `tests/test_planner_hard_course.py` flies it closed-loop.
+- **Pre-existing launch transient exposed by hard-course iteration (OPEN,
+  separate from the ribbon work):** the takeoff slides up to ~8-10 m true
+  lateral off the pad while the estimator tracks only ~1-2 m of it (the
+  two-body blend absorbs slow real motion into the anchor early on; the
+  legacy stack shows the identical slide). With a 20 m first gate the
+  residual true offset at the plane is 1.6-4.2 m across runs — coin-flip
+  against the sim's 3 m advancement bound. A CLOSE first gate (live: 10.7 m)
+  keeps the accumulation small; worth its own investigation before Phase 8
+  speed increases.
+- **`tools/replay_vio.py`**: offline bundle replay (anchor timeline, per-leg
+  scale regression, `--ribbon` tangent-quality report) — run it over every
+  future bundle before changing knobs.
+- **Verification status at session end (2026-07-30 00:30):** every unit
+  suite green (219 passed). Flagship closed-loop (default course, full
+  ribbon wiring, injected blackout + miss) passed twice at 73.0 s — parity
+  with the pre-ribbon 73.6–77.2 s band. The vq2 end-to-end race test
+  completed a full `race_finished` flight in one bundle but flaked
+  `lost_visual` in two others, and the hard-course test is xfail on the
+  launch transient — HOWEVER the machine measurably degraded across the
+  evening (the detector-latency canary `test_corpus_regression[pulses]`
+  reads p95 62–87 ms vs its normal ≤26 on UNCHANGED detector code, which
+  lengthens every closed-loop handover window). Re-run
+  `test_gate_detector.py` first on a fresh machine; only when that canary
+  passes do closed-loop verdicts mean anything (CLAUDE.md's standing
+  load-sensitivity rule, now with a concrete canary).
 
 ## VQ1 → VQ2 delta (summary)
 
