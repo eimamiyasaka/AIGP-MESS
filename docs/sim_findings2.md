@@ -727,6 +727,75 @@ the height ceiling effectively gone, the E-decoy is anchorable in
 scan-from-hover scenarios; neither rule protects there — watch scan-phase
 anchors.
 
+### 13.11 Live attempts 12–13 (2026-07-31, `runs/20260731T114526Z` + `runs/20260731T114621Z`) — policy patching saturates; pivot to learned corners
+
+- **Run 12 (1 gate)**: nearest promotion picked the under-ranged smear
+  fragment of gate 1 ((25.7, 9.1) — ~7 m short). The under-range bias is
+  self-confirming at distance (biased fixes keep landing on the biased
+  anchor), but close-range fixes go ACCURATE, differ from the anchor by
+  > the 6 m association cap, and get rejected — the estimator goes "blind"
+  while the detector sees the gate perfectly. The drone stalled at the
+  phantom plane (no crossing, no miss), the 3.5 s re-anchor snapped to the
+  true position but the planner's 4 s fix_timeout had already quit into
+  search → drift → 20.9 strike → reset → `lost_visual`.
+- **Run 13 (3 gates)**: gates 0–2 clean (the §13.10 nearest fix promoted the
+  near gate 2 correctly). Then g2→3 promoted a phantom cluster bearing ~33°
+  LEFT (real gate 3 is ~46° right, run 9) with no confirming fixes →
+  throttle-down → search → 35.8 strike chain.
+- **Assessment**: five consecutive DNFs (10–13 + 9's ending) all reduce to
+  the same root — small-quad PnP range bias smears real gates into
+  multi-cluster garbage, and every selection policy (count, veto, nearest)
+  just picks a different wrong member of a corrupted set. Policy patching
+  is saturating. **Owner decision (2026-07-31, VQ2 closes in 3 days): speed
+  over per-run reliability — top-10 contention beats consistent slow
+  completion — and the perception root cause gets the ML fix NOW** (plan3
+  Phase E pulled forward): a small corner-refinement net on classical
+  proposals, auto-labelled from the ~10k-frame real corpus (confident
+  classical detections: reproj ≤ 0.5 px, side ≥ 40 px), heavy blur/noise
+  augmentation, ONNX CPU inference inside the 33 ms budget, PnP and all
+  downstream interfaces unchanged.
+
+### 13.12 Corner net + anchor probation (2026-07-31, offline build + validation)
+
+The §13.11 pivot, built and offline-validated the same afternoon:
+
+- **Corner-heatmap net**: 0.56 M-param conv net (`tools/train_corner_net.py`),
+  96×96 crop → 48×48 heatmap with 4 peaks; auto-labelled from 4,782
+  classical-confident crops (reproj ≤ 1.0 px, side ≥ 32 px, border-padded)
+  out of 17.8k corpus frames; augmentation = down/up-resize roundtrip (the
+  small-quad domain), directional motion blur (the speed domain), JPEG/noise/
+  brightness/affine. Trained to epoch 23 (val corner err 1.51 px; training
+  was externally stopped — rerun to 60 epochs + re-export when the machine
+  is idle: `uv run --group ml python tools/train_corner_net.py runs/corner_ds
+  --out models/corner_net`). Deployed via ONNX CPU inside `GateDetector`
+  (`refine = "net"`, eager session warmup at construction).
+- **Hybrid dispatch is load-bearing**: net only below `net_max_side_px` (40).
+  Full-net made synthetic pose WORSE (p50 1.7→4.6 %) because classical
+  gradient refinement is already sub-0.2 px on big quads; hybrid restores
+  p50 2.36 % (classical 2.41 % same seed) at p95 latency 18.7 ms. Synthetic
+  p95 stays worse (6.96 vs 3.68 %) — fake_sim renders are out of the net's
+  real-glow training domain; the REAL-domain replay is the deciding
+  instrument, and there the net roughly doubles accepted fixes on the
+  hardest legs (gate-6: 69→132) and snaps leg-1 scale to 1.02.
+- **Anchor probation** (`vio_anchor_probation_s` = 2.0): the net's more
+  consistent clustering made the run-13 phantom cluster ((45.8, 15) — ~9 m
+  past gate 2, bearing left) READY, and nearest-promotion took it at the
+  g2→3 handover in replay. A phantom's signature: detections keep arriving
+  but NONE associate. Probation counts VISION-LIVE unconfirmed time (clock
+  pauses in blackouts/through-gate blind windows — the flagship's 1.5 s
+  injected dropout must not trip it) and applies to handover/initial
+  promotions ONLY — applying it to re-anchor replacements retired
+  true-gate positions during miss recovery, poisoned the retired backstop
+  and deadlocked the leg (measured via the flagship miss-injection test).
+  On expiry the phantom is RETIRED (cannot rebuild) and the next-nearest
+  candidate promotes.
+- **Validation**: run-9 bundle replay (net+probation) — phantom promoted at
+  g2→3, retired ~2 s later, real gate 3 recovered, all 7 legs have fixes,
+  gate-6 anchored at height 6.9; long-leg scale ratios 0.96/1.02/0.83 (the
+  short/turny legs 2-4 stay untrustworthy baselines, same as classical).
+  Full closed-loop suite green (flagship + end-to-end + vio course).
+  Flight config flipped: `real3391.toml` now `refine = "net"`.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

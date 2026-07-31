@@ -108,6 +108,17 @@ trace_interval_s = 0.5
 gate_outer_m = 5.35
 ring_ratio_lo = 0.18
 ring_ratio_hi = 0.42
+# Learned corner refinement (sim_findings2 §13.12): hybrid dispatch — the
+# ONNX corner-heatmap net engages only on quads below net_max_side_px
+# (small-quad PnP was the root of the §13.8-§13.11 cluster smear); large
+# quads keep the classical gradient refiner (already sub-0.2 px there, and
+# the net measurably worsened big-quad pose on synthetic). Trained by
+# tools/train_corner_net.py on classical-confident crops (auto-labelled),
+# epoch-23 checkpoint, val corner err 1.51 px @96 crop. Validated: run-9
+# bundle replay all-legs fixes + leg scale 0.96/1.02/0.83 on the long legs;
+# eval_perception pad corpus 95.6 % @ p95 latency 20.8 ms.
+refine = "net"
+corner_net_path = "models/corner_net/corner_net.onnx"
 
 [estimation]
 # MEASURED live-3391 convention (docs/sim_findings2.md §3, camera-confirmed):

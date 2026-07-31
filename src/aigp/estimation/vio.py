@@ -111,9 +111,9 @@ def _rot_body_to_world(q: Quat, v: Vec3) -> Vec3:
 class _Anchor:
     """The current gate, fixed in the local frame at anchoring."""
 
-    index: int            # active_gate_index this anchor serves
-    pos: list[float]      # centre in L [m]
-    yaw: float            # heading of the gate normal in L [rad]
+    index: int  # active_gate_index this anchor serves
+    pos: list[float]  # centre in L [m]
+    yaw: float  # heading of the gate normal in L [rad]
     sigma_m: float
     sigma_yaw: float
 
@@ -168,9 +168,9 @@ class VisualInertialEstimator:
         self.gravity = float(p.get("gravity", 9.81))
         # Propagation noise: position drift comes from attitude error x g plus
         # accel scale/bias — sigma_v grows at qa, sigma_p integrates sigma_v.
-        self.qa = float(p.get("vio_qa", 0.35))                    # [m/s^2]
-        self.qyaw = float(p.get("vio_qyaw", 0.004))               # [rad/s]
-        self.max_dt = float(p.get("vio_max_dt", 0.5))             # coast beyond [s]
+        self.qa = float(p.get("vio_qa", 0.35))  # [m/s^2]
+        self.qyaw = float(p.get("vio_qyaw", 0.004))  # [rad/s]
+        self.max_dt = float(p.get("vio_max_dt", 0.5))  # coast beyond [s]
         # Measurement noise: PnP translation error scales with range (Phase 3:
         # p50 ~1.7 % of range); low confidence inflates it.
         self.meas_base_m = float(p.get("vio_meas_base_m", 0.12))
@@ -238,6 +238,15 @@ class VisualInertialEstimator:
         # _try_reanchor for why sigma, not plane side, is the discriminator).
         self.reanchor_s = float(p.get("vio_reanchor_s", 2.5))
         self.reanchor_tol_max = float(p.get("vio_reanchor_tol_max_m", 10.0))
+        # Anchor probation (sim_findings2 §13.12): a freshly promoted anchor
+        # that receives ZERO accepted fixes within this window is a phantom —
+        # a real gate down-track confirms within frames (a misclustered blob
+        # does not; measured: run 13's phantom g3 and the net-replay's (45.8,
+        # 15) cluster just grew fix_age forever). The phantom is RETIRED (so
+        # it cannot re-promote from rebuilt sightings) and the next-nearest
+        # candidate takes over. Window must outlive a handover yaw slew
+        # (~1 s) and the flagship's 1.5 s injected blackout.
+        self.anchor_probation_s = float(p.get("vio_anchor_probation_s", 2.0))
         self.imu_stale_s = float(p.get("vio_imu_stale_s", 0.5))
         # Real capture->correction latency is transport + detector + queue: a
         # loaded machine measurably pushes it past 150 ms, and every
@@ -277,7 +286,11 @@ class VisualInertialEstimator:
         self._retired: list[Vec3] = [(0.0, 0.0, 0.0)]
 
         self._fix_t_us: int | None = None
-        self._reanchor_t_us = 0        # cooldown so re-anchoring cannot oscillate
+        self._anchor_t_us: int | None = None  # promotion time (confirmation datum)
+        self._probation_live_s = 0.0  # VISION-LIVE unconfirmed time (§13.12)
+        self._det_seen_t_us: int | None = None  # last tick ANY detection arrived
+        self._last_dt = 0.0
+        self._reanchor_t_us = 0  # cooldown so re-anchoring cannot oscillate
         # Scale check (sim_findings2 §8.4): per-square weighted LS of PnP range
         # change vs DEAD-RECKONED range change between consecutive fixes. The
         # dead-reckoned track (p_dr, v_dr) integrates accel only and is rebased
@@ -286,7 +299,7 @@ class VisualInertialEstimator:
         # whole point is a metric-true yardstick from the accelerometer.
         self._p_dr = [0.0, 0.0, 0.0]
         self._v_dr = [0.0, 0.0, 0.0]
-        self._anchor0: list[float] | None = None   # anchor pos frozen at anchoring
+        self._anchor0: list[float] | None = None  # anchor pos frozen at anchoring
         self._scale_num: dict[str, float] = {}
         self._scale_den: dict[str, float] = {}
         self._prev_fix: dict[str, tuple[int, float, float]] = {}  # square -> (t_us, pnp, dr)
@@ -314,8 +327,7 @@ class VisualInertialEstimator:
 
     # ---- Estimator protocol -----------------------------------------------------
 
-    def update(self, vehicle_state: VehicleState,
-               detections: list[GateDetection]) -> StateEstimate:
+    def update(self, vehicle_state: VehicleState, detections: list[GateDetection]) -> StateEstimate:
         att = self._filter.update(vehicle_state)
         if att is not None:
             with self._pub_lock:
@@ -323,10 +335,13 @@ class VisualInertialEstimator:
 
         if att is None or not att.converged:
             return StateEstimate(
-                position=_ZERO, velocity=_ZERO, attitude_rpy=att.rpy if att else _ZERO,
+                position=_ZERO,
+                velocity=_ZERO,
+                attitude_rpy=att.rpy if att else _ZERO,
                 attitude_quat=att.quat if att else _IDENTITY_QUAT,
                 angular_velocity=att.body_rates if att else _ZERO,
-                stale=True, stale_sources=("imu",) if att is None else ("attitude",),
+                stale=True,
+                stale_sources=("imu",) if att is None else ("attitude",),
             )
 
         if not self._initialised:
@@ -342,6 +357,9 @@ class VisualInertialEstimator:
             self._imu_seen_mono = time.monotonic()
             self._propagate(q_full, vehicle_state.imu_accel, dt)
             self._att_hist.append((att.t_us * 1000, q_full))
+            self._last_dt = dt
+        else:
+            self._last_dt = 0.0
 
         idx = vehicle_state.race_status.active_gate_index
         if self._race_index is None:
@@ -351,10 +369,30 @@ class VisualInertialEstimator:
 
         for det in detections:
             self._apply_detection(det, q_full)
+        if detections:
+            self._det_seen_t_us = self._t_us
+        # Probation clock (§13.12): unconfirmed-anchor time accumulates ONLY
+        # while vision is live — a phantom anchor starves of fixes WHILE
+        # detections keep arriving (they land unassociated); a real anchor in
+        # a blackout / through-gate blind window sees no detections at all and
+        # must not be retired for it (the flagship's 1.5 s injected dropout
+        # spanning a handover is exactly that case).
+        vision_live = (
+            self._det_seen_t_us is not None and (self._t_us - self._det_seen_t_us) / 1e6 < 0.3
+        )
+        unconfirmed = (
+            self._anchor is not None
+            and self._anchor_t_us is not None
+            and (self._fix_t_us is None or self._fix_t_us < self._anchor_t_us)
+        )
+        if unconfirmed and vision_live:
+            self._probation_live_s += self._last_dt
         if self._anchor is None:
             self._try_anchor()
         else:
-            self._try_reanchor()
+            self._probation_check()
+            if self._anchor is not None:
+                self._try_reanchor()
         # Yaw corrections change q_full; rebuild for the emitted estimate.
         q_full = _quat_mul(_yaw_quat(self._yaw_off), att.quat)
 
@@ -373,13 +411,13 @@ class VisualInertialEstimator:
             angular_velocity=att.body_rates,
             stale=stale,
             stale_sources=("imu",) if stale else (),
-            fix_age_s=(None if self._fix_t_us is None
-                       else max(0.0, (self._t_us - self._fix_t_us) / 1e6)),
+            fix_age_s=(
+                None if self._fix_t_us is None else max(0.0, (self._t_us - self._fix_t_us) / 1e6)
+            ),
             position_sigma_m=self._sig_p,
             gate_index=anchor.index if anchor else None,
             gate_position=tuple(anchor.pos) if anchor else None,
-            gate_normal=((math.cos(anchor.yaw), math.sin(anchor.yaw), 0.0)
-                         if anchor else None),
+            gate_normal=((math.cos(anchor.yaw), math.sin(anchor.yaw), 0.0) if anchor else None),
         )
 
     # ---- propagation ------------------------------------------------------------
@@ -414,7 +452,7 @@ class VisualInertialEstimator:
         for t_ns, q in reversed(self._att_hist):
             dt = abs(t_ns - sim_time_ns)
             if best_dt is not None and dt > best_dt:
-                break                      # history is ordered; moving away now
+                break  # history is ordered; moving away now
             best, best_dt = q, dt
         return best
 
@@ -443,17 +481,27 @@ class VisualInertialEstimator:
         anchor = self._anchor
         if anchor is not None:
             d = math.dist(g_meas, anchor.pos)
-            gate_tol = min(self.assoc_base_m + self.assoc_sigma * self._sig_p
-                           + self.assoc_frac * rng, self.assoc_tol_max)
+            gate_tol = min(
+                self.assoc_base_m + self.assoc_sigma * self._sig_p + self.assoc_frac * rng,
+                self.assoc_tol_max,
+            )
             if d < gate_tol:
                 self._correct(anchor, det, rel_world, n_world, p_cap, rng, conf)
                 return
         self._feed_cluster(g_meas, n_world, rng, conf)
 
-    def _correct(self, anchor: _Anchor, det: GateDetection, rel_world: Vec3,
-                 n_world: Vec3, p_cap: list[float], rng: float, conf: float) -> None:
+    def _correct(
+        self,
+        anchor: _Anchor,
+        det: GateDetection,
+        rel_world: Vec3,
+        n_world: Vec3,
+        p_cap: list[float],
+        rng: float,
+        conf: float,
+    ) -> None:
         r = (self.meas_base_m + self.meas_frac * rng) * (2.0 - conf)
-        var_p, var_g, var_r = self._sig_p ** 2, anchor.sigma_m ** 2, r * r
+        var_p, var_g, var_r = self._sig_p**2, anchor.sigma_m**2, r * r
         s = var_p + var_g + var_r
         kp, kg = var_p / s, var_g / s
         zeta = [rel_world[i] - (anchor.pos[i] - p_cap[i]) for i in range(3)]
@@ -482,7 +530,7 @@ class VisualInertialEstimator:
         if n_h > 0.3:
             yaw_meas = math.atan2(n_world[1], n_world[0])
             r_yaw = self.yaw_meas_rad * (2.0 - conf) * (1.0 if det.gravity_aligned else 2.0)
-            var_yp, var_yg = self._sig_yaw ** 2, anchor.sigma_yaw ** 2
+            var_yp, var_yg = self._sig_yaw**2, anchor.sigma_yaw**2
             s_yaw = var_yp + var_yg + r_yaw * r_yaw
             zeta_yaw = _wrap_pi(yaw_meas - anchor.yaw)
             # Back-face disambiguation (Phase 5 miss recovery): seen from
@@ -505,7 +553,8 @@ class VisualInertialEstimator:
             # the anchor and the pair would drift together.
             self._sig_yaw = max(0.03, self._sig_yaw * math.sqrt(max(1e-6, 1.0 - var_yp / s_yaw)))
             anchor.sigma_yaw = max(
-                0.01, anchor.sigma_yaw * math.sqrt(max(1e-6, 1.0 - var_yg / s_yaw)))
+                0.01, anchor.sigma_yaw * math.sqrt(max(1e-6, 1.0 - var_yg / s_yaw))
+            )
 
         self._fix_t_us = self._t_us
 
@@ -538,8 +587,7 @@ class VisualInertialEstimator:
 
     # ---- anchoring / handover ---------------------------------------------------
 
-    def _feed_cluster(self, g_meas: Vec3, n_world: Vec3, rng: float,
-                      conf: float) -> None:
+    def _feed_cluster(self, g_meas: Vec3, n_world: Vec3, rng: float, conf: float) -> None:
         if rng > self.anchor_range_max_m or conf < self.anchor_min_conf:
             return
         if self._t_us is None:
@@ -555,8 +603,7 @@ class VisualInertialEstimator:
         if len(self._clusters) >= self.cluster_max:
             # Evict the weakest first (fewest sightings, oldest tie-break) —
             # scan clutter must never churn out a well-supported gate cluster.
-            self._clusters.remove(
-                min(self._clusters, key=lambda c: (c.count, c.last_t_us)))
+            self._clusters.remove(min(self._clusters, key=lambda c: (c.count, c.last_t_us)))
         self._clusters.append(_Cluster(g_meas, nx, ny, self._t_us))
 
     def _expire_clusters(self) -> None:
@@ -578,21 +625,24 @@ class VisualInertialEstimator:
         h = -mean[2]
         if not (self.anchor_height_min_m <= h <= self.anchor_height_max_m):
             return False
-        return all(math.dist(mean, r) > self.retired_radius_m
-                   for r in self._retired)
+        return all(math.dist(mean, r) > self.retired_radius_m for r in self._retired)
 
     def _try_anchor(self) -> None:
         self._expire_clusters()
-        ready = [c for c in self._clusters
-                 if c.count >= self.anchor_min_frames
-                 and self._anchor_candidate_ok(c.mean())]
+        ready = [
+            c
+            for c in self._clusters
+            if c.count >= self.anchor_min_frames and self._anchor_candidate_ok(c.mean())
+        ]
         if not ready:
             return
         if self._prev_plane is not None:
             point, normal = self._prev_plane
-            beyond = [c for c in ready
-                      if sum((m - pt) * n for m, pt, n
-                             in zip(c.mean(), point, normal, strict=True)) > 0.0]
+            beyond = [
+                c
+                for c in ready
+                if sum((m - pt) * n for m, pt, n in zip(c.mean(), point, normal, strict=True)) > 0.0
+            ]
             if beyond:
                 ready = beyond
         # Promote the NEAREST admissible cluster, not the biggest: sighting
@@ -606,25 +656,56 @@ class VisualInertialEstimator:
         # gates junk.
         self._anchor_from(min(ready, key=lambda c: math.dist(c.mean(), self._p)))
 
-    def _anchor_from(self, best: _Cluster) -> None:
+    def _anchor_from(self, best: _Cluster, probation: bool = True) -> None:
         mean = best.mean()
-        yaw = math.atan2(best.ny, best.nx) if (best.nx or best.ny) else \
-            math.atan2(mean[1] - self._p[1], mean[0] - self._p[0])
+        yaw = (
+            math.atan2(best.ny, best.nx)
+            if (best.nx or best.ny)
+            else math.atan2(mean[1] - self._p[1], mean[0] - self._p[0])
+        )
         rng = math.dist(mean, self._p)
         r = self.meas_base_m + self.meas_frac * rng
         self._anchor = _Anchor(
             index=self._race_index or 0,
             pos=list(mean),
             yaw=yaw,
-            sigma_m=math.sqrt(self._sig_p ** 2 + r * r),
+            sigma_m=math.sqrt(self._sig_p**2 + r * r),
             sigma_yaw=0.25,
         )
         self._clusters.remove(best)
+        # Probation (§13.12) applies to handover/initial PROMOTIONS only —
+        # every measured phantom promotion was one. A re-anchor replacement is
+        # already sigma-gated against the outgoing anchor AND happens during
+        # recovery, where retiring an unlucky-but-true position poisons the
+        # backstop and deadlocks the whole leg (measured: the flagship's
+        # miss-injection recovery re-anchors near the REAL gate and the
+        # replacement may stay fix-less through the return maneuver).
+        self._anchor_t_us = self._t_us if probation else None
+        self._probation_live_s = 0.0
         # Rebase the dead-reckoned track for the scale check (§8.4).
         self._p_dr = list(self._p)
         self._v_dr = list(self._v)
         self._anchor0 = list(mean)
         self._prev_fix.clear()
+
+    def _probation_check(self) -> None:
+        """Retire a promoted anchor that no accepted fix has confirmed within
+        anchor_probation_s of VISION-LIVE time (accumulated in update()).
+        Retiring (not just dropping) stops the phantom's sightings from
+        rebuilding and re-promoting the same cluster."""
+        if self._anchor is None or self._anchor_t_us is None:
+            return
+        if self._fix_t_us is not None and self._fix_t_us >= self._anchor_t_us:
+            self._probation_live_s = 0.0
+            return  # confirmed
+        if self._probation_live_s <= self.anchor_probation_s:
+            return
+        self._retired.append(tuple(self._anchor.pos))
+        if len(self._retired) > 16:
+            self._retired.pop(0)
+        self._anchor = None
+        self._prev_fix.clear()
+        self._try_anchor()
 
     def _try_reanchor(self) -> None:
         """Replace a stale anchor from a ready cluster (same index). A
@@ -648,16 +729,18 @@ class VisualInertialEstimator:
         # Own cap (wider than the association cap — re-anchoring exists to
         # absorb larger drifts — but still below any plausible gate spacing,
         # or a "next gate only" view after a long blackout re-anchors wrong).
-        tol = min(self.assoc_base_m + self.assoc_sigma * self._sig_p,
-                  self.reanchor_tol_max)
-        ready = [c for c in self._clusters
-                 if c.count >= self.anchor_min_frames
-                 and math.dist(c.mean(), anchor.pos) <= tol
-                 and self._anchor_candidate_ok(c.mean())]
+        tol = min(self.assoc_base_m + self.assoc_sigma * self._sig_p, self.reanchor_tol_max)
+        ready = [
+            c
+            for c in self._clusters
+            if c.count >= self.anchor_min_frames
+            and math.dist(c.mean(), anchor.pos) <= tol
+            and self._anchor_candidate_ok(c.mean())
+        ]
         if not ready:
             return
         self._reanchor_t_us = self._t_us
-        self._anchor_from(max(ready, key=lambda c: c.count))
+        self._anchor_from(max(ready, key=lambda c: c.count), probation=False)
 
     def _handover(self, new_index: int) -> None:
         self._race_index = new_index
