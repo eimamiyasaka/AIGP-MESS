@@ -201,3 +201,7 @@ Only after straight-line speed saturates. Simple first:
 |---|---|---|---|---|
 | 2026-07-29 | 3.0/3.0 | 3/? | DNF | attempt 4: pre-§13.3 scan stall |
 | 2026-07-30 | 3.0/3.0 | 1/? | DNF | attempt 5: healthy, operator-interrupted |
+| 2026-07-31 | 3.0/3.0 | 1/? | DNF | attempt 6: gate 0 clean 6.62 s; gate-1 right-bar clip (pillar-occluded blind zone) → sim race-state reset (§13.7) → terminal strike |
+| 2026-07-31 | 3.0/3.0 | 1/? | DNF | attempts 7+8: gate 0 clean 8.00/6.12 s; height veto killed every gate-1 cluster at handover → promoted a far gate (§13.8). Fix: `vio_anchor_height_max_m` 3.0→4.2 (real3391 only) |
+| 2026-07-31 | 3.0/3.0 | 6/? | DNF | attempt 9: gates 0–5 clean, 37.5 s at gate 5; course RAMPS to a ~7.5 m gate 6 — vetoed by the 4.2 ceiling → blind search DNF (§13.9). Fix: ceiling → 12.0 |
+| 2026-07-31 | 3.0/3.0 | 2/? | DNF ×2 | attempts 10+11: both promoted gate 3 instead of the near off-axis gate 2 at the g1→2 handover (max-count race, §13.10). Fix: nearest-beyond-plane promotion (vio.py code change), validated offline on all three failure bundles |

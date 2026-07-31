@@ -132,6 +132,20 @@ ring_ratio_hi = 0.42
 # (vio_anchor_height_min/max_m — the "E"-decoy discriminator; confidence is
 # NOT) and the retired-anchor backstop (vio_retired_radius_m).
 gyro_signs = [-1.0, -1.0, -1.0]
+# MEASURED live-only delta (sim_findings2 §13.8-§13.9, 2026-07-31): the
+# height-ceiling doctrine is DEAD on the live course. First (runs 7/8) the
+# code-default 3.0 ceiling vetoed every distant sighting of the HIGH gate 1
+# (3.4-4.0 m apparent at >20 m; 2.2-2.9 m close — small-quad PnP inflates
+# height at range) and a far gate got promoted instead. Then (run 9, 6 gates)
+# the course CLIMBED onto an elevated section: gate 6 sits ~7.5 m up (ribbon
+# ramp, frame-confirmed) and even a 4.2 ceiling vetoed all 42+ sightings of
+# it — coast, blind search, DNF. Measured gate heights span 0.65-8.8 m, so
+# the ceiling cannot discriminate the 3.5 m "E" decoy from real gates;
+# decoy rejection now rests on association, the retired backstop, the 45 m
+# cap and beyond-plane preference (§13.3 residue) — watch scan-phase anchors
+# near the start area. The floor-side veto (vio_anchor_height_min_m -0.5)
+# still guards ground clutter.
+vio_anchor_height_max_m = 12.0
 
 [planning]
 # Passed through as a plain dict (like [perception]/[estimation]/[control]).

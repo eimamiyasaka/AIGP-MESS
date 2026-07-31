@@ -555,6 +555,178 @@ slightly low/off-centre — clip impulse scales with speed, fix aim margins
 before the ladder). Estimator promoted gate 1 at 35 m and tracked it at
 3 m/s. Replay scale legs 0.78/1.30 — consistent with 1.0.
 
+### 13.7 Live attempt 6 (2026-07-31, `runs/20260731T101028Z` + `runs/frames_attempt6`)
+
+3 m/s Training run, stop `lost_visual`, 1 gate. What it measured:
+
+- **Gate 0 crossed CLEAN at 6.618 s race time** (no clip — attempt-5's 2.59
+  clip did not repeat; run.log has the split; summary.json recorded
+  `last_gate_race_time_ns=-1` because the status-lag split update read a
+  post-reset status — bookkeeping only, trust run.log).
+- **Gate 1 measured** (in-flight anchor, continuous close-range fixes,
+  frame-confirmed — ribbon through the aperture, banner-topped portal beside
+  the "Station 22" pillar): local **(33.1, 10.8, −2.9)** ⇒ leg 0→1 ≈
+  **24.9 m**, ~**26° right** of the pad axis, **climbing ~2.2 m**. Gate-1
+  centre sits **~2.8–2.9 m above pad level — a HIGH gate, only 0.1–0.2 m
+  under `vio_anchor_height_max_m` = 3.0**. The ceiling was calibrated on the
+  2.4/3.5 gate/decoy gap (§13.3); gate 1 busts the assumption. If gate-1
+  acquisition ever stalls on a vetoed cluster, the pre-agreed change is
+  ceiling → 3.2 (splits the now-measured 2.9/3.5 gap). Not changed yet.
+- **Replay-instrument caveat (measured divergence)**: the flight promoted the
+  correct gate 1; `replay_vio` over the same bundle promoted a different
+  max-count cluster at **(48.1, 2.6, −1.4)** — almost certainly the NEXT gate
+  seen through gate 0's aperture (on a turning course the look-through cone
+  points at gate k+2, not k+1). Offline frame-complete processing changed the
+  cluster count ordering. Treat the replay anchor timeline as *a* plausible
+  clustering, not authoritative on which cluster wins promotion — cross-check
+  against the in-flight trace. Tentative course datum: **gate 2 ≈
+  (48, 2.6, −1.4)** (cluster estimate only). Leg-1 scale ratio 1.39 is
+  untrustworthy (wrong replay anchor + crash contamination); leg-0 ratio
+  0.956 re-confirms the 1.5 m inner.
+- **The run-ender: right-bar clip on gate 1** (2.29 kg·m/s, t=16.6 s, frames
+  722/727: the right vertical bar fills the camera at centre height).
+  Mechanism: the **Station 22 pillar sweeps across the gate during the final
+  run-in and kills detections from ~8 m out** (fix age already 1.06 s at
+  ~6 m) — pillar occlusion, the known detector blind spot, extending the
+  blind zone well past the geometric ~3 m; ~2.5 s of dead-reckoning at 3 m/s
+  drifted ~1 m right. First occurrence of this specific mechanism (attempt-5's
+  clip was gate 0, low aim, no pillar). No knob changed.
+- **§13.2 race-index anomaly RECURRED and is now characterized**: at 19.8 s —
+  **3.2 s after the clip** — the race status block fully re-initialized:
+  `active_gate_index` 1→0, `sim_boot_time_ms` = 7 (!), `last_gate` = −1,
+  `finish` = −1. This is a **sim-side race-state reset, not just an index
+  glitch**. Both known occurrences follow a threat-2 gate clip by a few
+  seconds (2 data points; hypothesis: the sim re-racks the race on a gate
+  strike). After the reset: 22.6 kg·m/s strike (object id 1002 — plausibly
+  the pillar), tumble (34.4 later), estimator fiction by design, 20 s search,
+  `lost_visual`. Consequence if confirmed: **a clip doesn't just cost time —
+  it voids the attempt sim-side.** Crossing accuracy is therefore a
+  completion blocker, not merely a speed-ladder concern.
+- **Operator UI report (NOT probe-measured): the course has ~20 gates**, not
+  the assumed ~8. If true at ~25 m legs the course is 400 m+ and sub-35 s
+  needs >11 m/s average — re-do the speed math from the first completion's
+  map before believing it.
+
+### 13.8 Live attempts 7–8 (2026-07-31, `runs/20260731T103912Z` + `runs/20260731T103953Z`, shared `runs/frames_attempt7`) — the height veto vetoed the real gate 1
+
+Both runs crossed gate 0 cleanly (8.00 s / 6.12 s) and then promoted the SAME
+wrong anchor at the gate-0→1 handover: a far gate ~46 m nearly straight ahead
+(anchors (47.3, 1.2, −1.4) / (45.6, 4.6, −0.8); the operator identified it in
+the UI as roughly the course's 4th gate — it is REAL, run 8 flew 35 m to it
+dead-on, crossed a non-active gate plane, got no increment, missed, searched,
+`lost_visual`). Run 7 went `miss_return` while still ~27 m short of its
+anchor plane (a back-facing cluster normal reads "already crossed" — planner
+plane-side wart, noted not fixed) and died `link_loss` with ZERO collision
+messages of any threat level — IMU stopped without a crash signature
+(unexplained; possibly out-of-bounds termination). No race-state resets in
+either run — consistent with the §13.7 clip→reset correlation (no clips
+here).
+
+**Mechanism, measured** (cluster dump at run-8's handover, offline tooling):
+gate-1 sightings had formed the LARGEST clusters (counts 59 + 29 + 8) but
+every one measured **3.4–4.0 m high and was killed by the
+`vio_anchor_height_max_m` = 3.0 veto**; the far gate (h 0.9, count 4) was the
+only ready survivor → promoted by default. Same-run clusters formed from
+close range measure gate 1 at 2.2–2.9 m. Detector probe on the distant
+frames shows why: at 23–48 m the same physical gate yields BOTH inner-tagged
+quads (12–18 px; PnP range 23–30 m, but implied size ~1.2 m ≠ 1.5 — corner
+noise makes small-quad PnP range/height mush) and outer-tagged quads
+(~50 px; self-consistent at 33–36 m) — positions smear ~10 m along the ray
+into multiple clusters with inflated heights. **Perception debt (Phase E
+candidate): far-range inner/outer geometry disagrees by ~35 % in range.**
+Attempt 6's in-flight promotion (§13.7) was the lucky draw of an
+under-ceiling cluster mean (−2.8); its own replay and both these runs drew
+means above 3.0 — a ~deterministic wasted run per attempt.
+
+**Change applied (one knob): `vio_anchor_height_max_m` 3.0 → 4.2 in
+`config/real3391.toml`** (validated by replaying run 8 with the override:
+handover promotes the 59-count gate-1 cluster, leg-1 long-baseline scale
+1.005; live convergence of an offset promoted cluster onto the true gate was
+demonstrated by attempt 6). Tradeoff accepted and documented: the 3.5 m
+E-decoy height discriminator (§13.3) is open during scans — and note the
+decoy's 3.5 m was itself measured at ~32 m range, i.e. possibly inflated the
+same way, so height-at-range was never the discriminator it appeared to be;
+height *near* still discriminates. Watch scan-phase anchors in every bundle.
+
+**Course fragment so far (local frame, origin = pad):** gate 0 (10.7, 0,
+−0.65); gate 1 (33.1, 10.8, −2.9) — leg 24.9 m, ~26° right, climbing, HIGH
+(§13.7); a real far gate ~(46, 4, −0.9) nearly straight ahead of gate 0
+(operator: ~4th gate); operator UI reports ~20 gates total (unmeasured).
+
+### 13.9 Live attempt 9 (2026-07-31, `runs/20260731T110321Z` + `runs/frames_attempt9`) — 6 gates, the course goes UP, the height ceiling dies
+
+**Best run yet: gates 0–5 all crossed clean** (race times 5.75 / 13.03 /
+16.20 / 22.26 / 30.29 / 37.52 s), first with the 4.2 ceiling from §13.8.
+Then the gate-6 handover found ZERO promotable clusters → 2 s coast → blind
+search hold → drift, graze (2.42), sim race reset (3 s later, the §13.7
+pattern), tumble, `lost_visual`.
+
+- **The course climbs onto an elevated section.** Frame-confirmed: after
+  gate 5 the ribbon ramps steeply into a banner gate ~7.5 m up, with more
+  high gates beyond (~8-9 m clusters at (117, −3) / (122, −3) local). The
+  estimator SAW gate 6 continuously — clusters with counts 23/25/42 at
+  h 7.4–8.8 m — and the height ceiling (even 4.2) vetoed every one.
+  **Measured gate heights now span 0.65–8.8 m: a height ceiling cannot
+  discriminate the 3.5 m E-decoy from real gates. Doctrine dead.**
+  `vio_anchor_height_max_m` raised 4.2 → 12.0 (floor-side −0.5 veto kept);
+  validated by replaying this bundle: gate 6 anchors, 69 accepted fixes,
+  leg-6 long-baseline scale 1.01. Decoy rejection now rests on association +
+  retired backstop + 45 m cap + beyond-plane; watch scan-phase anchors.
+- **Race-reset hypothesis REVISED**: two mid-run threat-2 clips (2.89 on the
+  gate-1 crossing, 2.58 mid-leg-4) caused NO reset; the reset again followed
+  a strike DURING degraded flight by ~3 s (graze at 50.2 s → reset 53.1 s →
+  bigger strikes after). Best current model: **the sim runs its own
+  crash/grounded detector with a ~3 s debounce and re-racks the race when it
+  trips** — clips that leave the drone flying don't void the attempt. (The
+  §13.7 "any clip voids the attempt" phrasing is too strong; a clean-flying
+  clip survives. Clips still cost impulse-scaled risk and are the ladder's
+  first failure mode.)
+- **Course fragment (single-run local frame — leg VECTORS are the currency,
+  the absolute datum drifts run-to-run; lengths carry the §13.8 short-range
+  bias, true legs are LONGER):** g0 (10.7, 0, −0.65) → g1 (27.5, 9.0, −3.5)
+  → g2 (37.3, 12.5, −3.3) → g3 (46.7, 2.6, −1.5) → g4 (62.7, −12.5, −1.0) →
+  g5 (83.7, −18.3, −2.0) → g6 ≈ (98, −20, −7.5). Shape: right-climb to the
+  high g1/g2 pair, ~66° right descending to g3, straight to g4, ~28° left to
+  g5, then the RAMP to g6. Per-leg time budget (Δsplit): 5.75 (launch +
+  10.7 m ⇒ 1.9 m/s — the fattest single item), 7.28, 3.17, 6.06, 8.03,
+  7.23 s — cruise legs run 2.3–3.0 m/s against the 3.0 cap; the budget is
+  takeoff first, then turn legs.
+- **In-flight scale accumulator is now known-poisoned** (0.061 @ weight 22.8
+  this run): mixed inner/outer populations at range (§13.8) feed it
+  inconsistent ranges. Per-leg replay regression is also only trustworthy on
+  long straight legs (legs 2–4 here gave 0.17/−0.25/−0.16 — short/turny
+  baselines break the dead-reckoned denominator). Trust legs ≥ ~5 s and
+  ~straight only.
+
+### 13.10 Live attempts 10–11 (2026-07-31, `runs/20260731T111639Z` + `runs/20260731T111733Z`) — max-count promotion replaced by nearest-beyond-plane
+
+Both runs crossed gates 0–1 and then promoted the SAME wrong anchor at the
+gate-1→2 handover: the gate-3 area ((44.8, 4.3, −1.5) / (43.8, 1.8, −1.6))
+instead of the near, high, off-axis gate 2 (~10 m past gate 1). Both flew
+past the real gate 2, crossed gate 3's aperture with no increment, and
+missed out (run 10 interrupted in the ensuing search; run 11 `lost_visual`
+with two post-miss strikes 2.78/3.67). Gate 2's clusters were
+height-admissible (ceiling 12) — they simply LOST THE SIGHTING-COUNT RACE:
+gate 2 sits close behind gate 1 and off the look-through axis, so the
+straight-ahead gate 3 accumulates more sightings during the gate-1 approach.
+
+That is the third distinct failure of max-count promotion in one day (§13.8
+far gate at g0→1; here g1→2 twice), and the veto saga (§13.8/§13.9) shows
+counts can also be won by nothing at all. **Fix (code, `vio.py`
+`_try_anchor`): promote the NEAREST admissible cluster beyond the previous
+plane instead of the max-count one** — the next gate is by definition the
+nearest gate down-track; readiness (≥3 frames) still gates junk, and the
+retired backstop still kills back-face clusters. Validation: run-11 replay
+now promotes the gate-2 direction at the g1→2 handover; the full run-9
+replay promotes all six handovers correctly including the 7.5 m gate 6;
+`test_vio_full_course` + `test_planner_full_course` green (two
+`test_gate_detector` corpus latency-canary failures during the suite were
+the documented machine-load flake — both pass standalone on a quiet
+machine). Residual known risk (unchanged by this fix vs count rule): with
+the height ceiling effectively gone, the E-decoy is anchorable in
+scan-from-hover scenarios; neither rule protects there — watch scan-phase
+anchors.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

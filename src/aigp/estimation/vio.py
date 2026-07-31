@@ -595,7 +595,16 @@ class VisualInertialEstimator:
                              in zip(c.mean(), point, normal, strict=True)) > 0.0]
             if beyond:
                 ready = beyond
-        self._anchor_from(max(ready, key=lambda c: c.count))
+        # Promote the NEAREST admissible cluster, not the biggest: sighting
+        # counts reward whatever sat longest in the camera cone, which on a
+        # turning course is routinely the wrong gate — measured live
+        # 2026-07-31 (sim_findings2 §13.8/§13.10: a far straight-ahead gate
+        # out-counted the off-axis gate 1 at the g0→1 handover, and gate 3
+        # out-counted the near high gate 2 at g1→2 in two consecutive runs).
+        # The next gate is by definition the nearest admissible cluster
+        # beyond the previous plane; readiness (anchor_min_frames) still
+        # gates junk.
+        self._anchor_from(min(ready, key=lambda c: math.dist(c.mean(), self._p)))
 
     def _anchor_from(self, best: _Cluster) -> None:
         mean = best.mean()
