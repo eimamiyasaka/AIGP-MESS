@@ -1,7 +1,7 @@
 
 pytorch
-2.13.0+cpu:ó¿
-§
+2.13.0+cpu:ÉΩ
+î
 crop
 stem.0.0.weight
 stem.0.0.weight_biasgetitemnode_Conv_146"Conv*
@@ -9,10 +9,10 @@
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jç
-	namespaceˇ: train_corner_net.CornerNet/stem: torch.nn.modules.container.Sequential/stem.0: torch.nn.modules.container.Sequential/stem.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J®
+pads@@@@†JÖ
+	namespace˜: __main__.CornerNet/stem: torch.nn.modules.container.Sequential/stem.0: torch.nn.modules.container.Sequential/stem.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J®
 pkg.torch.onnx.fx_nodeç%_native_batch_norm_legit_no_training : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d, %p_stem_0_1_weight, %p_stem_0_1_bias, %b_stem_0_1_running_mean, %b_stem_0_1_running_var, 0.1, 1e-05), kwargs = {})Jh
 pkg.torch.onnx.name_scopesJ['', 'stem', 'stem.0', 'stem.0.1', '_native_batch_norm_legit_no_training']JÜ
 pkg.torch.onnx.stack_traceÁFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 149, in forward
@@ -23,10 +23,10 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-™	
-getitemrelu	node_relu"ReluJ«
-	namespaceπ: train_corner_net.CornerNet/stem: torch.nn.modules.container.Sequential/stem.0: torch.nn.modules.container.Sequential/stem.0.2: torch.nn.modules.activation.ReLU/relu: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']JÑ
+ö	
+getitemrelu	node_relu"ReluJø
+	namespace±: __main__.CornerNet/stem: torch.nn.modules.container.Sequential/stem.0: torch.nn.modules.container.Sequential/stem.0.2: torch.nn.modules.activation.ReLU/relu: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']JÑ
 pkg.torch.onnx.fx_nodej%relu : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem,), kwargs = {})JH
 pkg.torch.onnx.name_scopes*['', 'stem', 'stem.0', 'stem.0.2', 'relu']Jù
 pkg.torch.onnx.stack_trace˛File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 149, in forward
@@ -37,7 +37,7 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-Æ
+û
 relu
 stem.1.0.weight
 stem.1.0.weight_bias	getitem_3node_Conv_148"Conv*
@@ -45,10 +45,10 @@
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jè
-	namespaceÅ: train_corner_net.CornerNet/stem: torch.nn.modules.container.Sequential/stem.1: torch.nn.modules.container.Sequential/stem.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_1: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J¨
+pads@@@@†Já
+	namespace˘: __main__.CornerNet/stem: torch.nn.modules.container.Sequential/stem.1: torch.nn.modules.container.Sequential/stem.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_1: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J¨
 pkg.torch.onnx.fx_nodeë%_native_batch_norm_legit_no_training_1 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_1, %p_stem_1_1_weight, %p_stem_1_1_bias, %b_stem_1_1_running_mean, %b_stem_1_1_running_var, 0.1, 1e-05), kwargs = {})Jj
 pkg.torch.onnx.name_scopesL['', 'stem', 'stem.1', 'stem.1.1', '_native_batch_norm_legit_no_training_1']JÜ
 pkg.torch.onnx.stack_traceÁFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 149, in forward
@@ -59,10 +59,10 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-∏	
-	getitem_3relu_1node_relu_1"ReluJ…
-	namespaceª: train_corner_net.CornerNet/stem: torch.nn.modules.container.Sequential/stem.1: torch.nn.modules.container.Sequential/stem.1.2: torch.nn.modules.activation.ReLU/relu_1: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jà
+®	
+	getitem_3relu_1node_relu_1"ReluJ¡
+	namespace≥: __main__.CornerNet/stem: torch.nn.modules.container.Sequential/stem.1: torch.nn.modules.container.Sequential/stem.1.2: torch.nn.modules.activation.ReLU/relu_1: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jà
 pkg.torch.onnx.fx_noden%relu_1 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_3,), kwargs = {})JJ
 pkg.torch.onnx.name_scopes,['', 'stem', 'stem.1', 'stem.1.2', 'relu_1']Jù
 pkg.torch.onnx.stack_trace˛File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 149, in forward
@@ -73,7 +73,7 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-ó
+á
 relu_1
 d1.0.0.weight
 d1.0.0.weight_bias	getitem_6node_Conv_150"Conv*
@@ -81,10 +81,10 @@
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jâ
-	namespace˚: train_corner_net.CornerNet/d1: torch.nn.modules.container.Sequential/d1.0: torch.nn.modules.container.Sequential/d1.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_2: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
+pads@@@@†JÅ
+	namespaceÛ: __main__.CornerNet/d1: torch.nn.modules.container.Sequential/d1.0: torch.nn.modules.container.Sequential/d1.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_2: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
 pkg.torch.onnx.fx_nodeâ%_native_batch_norm_legit_no_training_2 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_2, %p_d1_0_1_weight, %p_d1_0_1_bias, %b_d1_0_1_running_mean, %b_d1_0_1_running_var, 0.1, 1e-05), kwargs = {})Jd
 pkg.torch.onnx.name_scopesF['', 'd1', 'd1.0', 'd1.0.1', '_native_batch_norm_legit_no_training_2']JÖ
 pkg.torch.onnx.stack_traceÊFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 150, in forward
@@ -95,10 +95,10 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-´	
-	getitem_6relu_2node_relu_2"ReluJ√
-	namespaceµ: train_corner_net.CornerNet/d1: torch.nn.modules.container.Sequential/d1.0: torch.nn.modules.container.Sequential/d1.0.2: torch.nn.modules.activation.ReLU/relu_2: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jà
+õ	
+	getitem_6relu_2node_relu_2"ReluJª
+	namespace≠: __main__.CornerNet/d1: torch.nn.modules.container.Sequential/d1.0: torch.nn.modules.container.Sequential/d1.0.2: torch.nn.modules.activation.ReLU/relu_2: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jà
 pkg.torch.onnx.fx_noden%relu_2 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_6,), kwargs = {})JD
 pkg.torch.onnx.name_scopes&['', 'd1', 'd1.0', 'd1.0.2', 'relu_2']Jú
 pkg.torch.onnx.stack_trace˝File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 150, in forward
@@ -109,7 +109,7 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-ó
+á
 relu_2
 d1.1.0.weight
 d1.1.0.weight_bias	getitem_9node_Conv_152"Conv*
@@ -117,10 +117,10 @@
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jâ
-	namespace˚: train_corner_net.CornerNet/d1: torch.nn.modules.container.Sequential/d1.1: torch.nn.modules.container.Sequential/d1.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_3: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
+pads@@@@†JÅ
+	namespaceÛ: __main__.CornerNet/d1: torch.nn.modules.container.Sequential/d1.1: torch.nn.modules.container.Sequential/d1.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_3: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
 pkg.torch.onnx.fx_nodeâ%_native_batch_norm_legit_no_training_3 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_3, %p_d1_1_1_weight, %p_d1_1_1_bias, %b_d1_1_1_running_mean, %b_d1_1_1_running_var, 0.1, 1e-05), kwargs = {})Jd
 pkg.torch.onnx.name_scopesF['', 'd1', 'd1.1', 'd1.1.1', '_native_batch_norm_legit_no_training_3']JÖ
 pkg.torch.onnx.stack_traceÊFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 150, in forward
@@ -131,10 +131,10 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-´	
-	getitem_9relu_3node_relu_3"ReluJ√
-	namespaceµ: train_corner_net.CornerNet/d1: torch.nn.modules.container.Sequential/d1.1: torch.nn.modules.container.Sequential/d1.1.2: torch.nn.modules.activation.ReLU/relu_3: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jà
+õ	
+	getitem_9relu_3node_relu_3"ReluJª
+	namespace≠: __main__.CornerNet/d1: torch.nn.modules.container.Sequential/d1.1: torch.nn.modules.container.Sequential/d1.1.2: torch.nn.modules.activation.ReLU/relu_3: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jà
 pkg.torch.onnx.fx_noden%relu_3 : [num_users=2] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_9,), kwargs = {})JD
 pkg.torch.onnx.name_scopes&['', 'd1', 'd1.1', 'd1.1.2', 'relu_3']Jú
 pkg.torch.onnx.stack_trace˝File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 150, in forward
@@ -145,7 +145,7 @@
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-ô
+â
 relu_3
 d2.0.0.weight
 d2.0.0.weight_bias
@@ -154,10 +154,10 @@ getitem_12node_Conv_154"Conv*
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jâ
-	namespace˚: train_corner_net.CornerNet/d2: torch.nn.modules.container.Sequential/d2.0: torch.nn.modules.container.Sequential/d2.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_4: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
+pads@@@@†JÅ
+	namespaceÛ: __main__.CornerNet/d2: torch.nn.modules.container.Sequential/d2.0: torch.nn.modules.container.Sequential/d2.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_4: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
 pkg.torch.onnx.fx_nodeâ%_native_batch_norm_legit_no_training_4 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_4, %p_d2_0_1_weight, %p_d2_0_1_bias, %b_d2_0_1_running_mean, %b_d2_0_1_running_var, 0.1, 1e-05), kwargs = {})Jd
 pkg.torch.onnx.name_scopesF['', 'd2', 'd2.0', 'd2.0.1', '_native_batch_norm_legit_no_training_4']JÜ
 pkg.torch.onnx.stack_traceÁFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 151, in forward
@@ -168,11 +168,11 @@ getitem_12node_Conv_154"Conv*
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-Æ	
+û	
 
-getitem_12relu_4node_relu_4"ReluJ√
-	namespaceµ: train_corner_net.CornerNet/d2: torch.nn.modules.container.Sequential/d2.0: torch.nn.modules.container.Sequential/d2.0.2: torch.nn.modules.activation.ReLU/relu_4: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
+getitem_12relu_4node_relu_4"ReluJª
+	namespace≠: __main__.CornerNet/d2: torch.nn.modules.container.Sequential/d2.0: torch.nn.modules.container.Sequential/d2.0.2: torch.nn.modules.activation.ReLU/relu_4: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
 pkg.torch.onnx.fx_nodeo%relu_4 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_12,), kwargs = {})JD
 pkg.torch.onnx.name_scopes&['', 'd2', 'd2.0', 'd2.0.2', 'relu_4']Jù
 pkg.torch.onnx.stack_trace˛File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 151, in forward
@@ -183,7 +183,7 @@ getitem_12relu_4node_relu_4"ReluJ√
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-ô
+â
 relu_4
 d2.1.0.weight
 d2.1.0.weight_bias
@@ -192,10 +192,10 @@ getitem_15node_Conv_156"Conv*
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jâ
-	namespace˚: train_corner_net.CornerNet/d2: torch.nn.modules.container.Sequential/d2.1: torch.nn.modules.container.Sequential/d2.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_5: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
+pads@@@@†JÅ
+	namespaceÛ: __main__.CornerNet/d2: torch.nn.modules.container.Sequential/d2.1: torch.nn.modules.container.Sequential/d2.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_5: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
 pkg.torch.onnx.fx_nodeâ%_native_batch_norm_legit_no_training_5 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_5, %p_d2_1_1_weight, %p_d2_1_1_bias, %b_d2_1_1_running_mean, %b_d2_1_1_running_var, 0.1, 1e-05), kwargs = {})Jd
 pkg.torch.onnx.name_scopesF['', 'd2', 'd2.1', 'd2.1.1', '_native_batch_norm_legit_no_training_5']JÜ
 pkg.torch.onnx.stack_traceÁFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 151, in forward
@@ -206,11 +206,11 @@ getitem_15node_Conv_156"Conv*
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-Æ	
+û	
 
-getitem_15relu_5node_relu_5"ReluJ√
-	namespaceµ: train_corner_net.CornerNet/d2: torch.nn.modules.container.Sequential/d2.1: torch.nn.modules.container.Sequential/d2.1.2: torch.nn.modules.activation.ReLU/relu_5: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
+getitem_15relu_5node_relu_5"ReluJª
+	namespace≠: __main__.CornerNet/d2: torch.nn.modules.container.Sequential/d2.1: torch.nn.modules.container.Sequential/d2.1.2: torch.nn.modules.activation.ReLU/relu_5: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
 pkg.torch.onnx.fx_nodeo%relu_5 : [num_users=2] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_15,), kwargs = {})JD
 pkg.torch.onnx.name_scopes&['', 'd2', 'd2.1', 'd2.1.2', 'relu_5']Jù
 pkg.torch.onnx.stack_trace˛File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 151, in forward
@@ -221,7 +221,7 @@ getitem_15relu_5node_relu_5"ReluJ√
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-ô
+â
 relu_5
 d3.0.0.weight
 d3.0.0.weight_bias
@@ -230,10 +230,10 @@ getitem_18node_Conv_158"Conv*
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jâ
-	namespace˚: train_corner_net.CornerNet/d3: torch.nn.modules.container.Sequential/d3.0: torch.nn.modules.container.Sequential/d3.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_6: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
+pads@@@@†JÅ
+	namespaceÛ: __main__.CornerNet/d3: torch.nn.modules.container.Sequential/d3.0: torch.nn.modules.container.Sequential/d3.0.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_6: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
 pkg.torch.onnx.fx_nodeâ%_native_batch_norm_legit_no_training_6 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_6, %p_d3_0_1_weight, %p_d3_0_1_bias, %b_d3_0_1_running_mean, %b_d3_0_1_running_var, 0.1, 1e-05), kwargs = {})Jd
 pkg.torch.onnx.name_scopesF['', 'd3', 'd3.0', 'd3.0.1', '_native_batch_norm_legit_no_training_6']JÜ
 pkg.torch.onnx.stack_traceÁFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 152, in forward
@@ -244,11 +244,11 @@ getitem_18node_Conv_158"Conv*
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-Æ	
+û	
 
-getitem_18relu_6node_relu_6"ReluJ√
-	namespaceµ: train_corner_net.CornerNet/d3: torch.nn.modules.container.Sequential/d3.0: torch.nn.modules.container.Sequential/d3.0.2: torch.nn.modules.activation.ReLU/relu_6: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
+getitem_18relu_6node_relu_6"ReluJª
+	namespace≠: __main__.CornerNet/d3: torch.nn.modules.container.Sequential/d3.0: torch.nn.modules.container.Sequential/d3.0.2: torch.nn.modules.activation.ReLU/relu_6: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
 pkg.torch.onnx.fx_nodeo%relu_6 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_18,), kwargs = {})JD
 pkg.torch.onnx.name_scopes&['', 'd3', 'd3.0', 'd3.0.2', 'relu_6']Jù
 pkg.torch.onnx.stack_trace˛File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 152, in forward
@@ -259,7 +259,7 @@ getitem_18relu_6node_relu_6"ReluJ√
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-ô
+â
 relu_6
 d3.1.0.weight
 d3.1.0.weight_bias
@@ -268,10 +268,10 @@ getitem_21node_Conv_160"Conv*
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†Jâ
-	namespace˚: train_corner_net.CornerNet/d3: torch.nn.modules.container.Sequential/d3.1: torch.nn.modules.container.Sequential/d3.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_7: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÚ
-pkg.torch.onnx.class_hierarchyœ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
+pads@@@@†JÅ
+	namespaceÛ: __main__.CornerNet/d3: torch.nn.modules.container.Sequential/d3.1: torch.nn.modules.container.Sequential/d3.1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_7: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJÍ
+pkg.torch.onnx.class_hierarchy«['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']J§
 pkg.torch.onnx.fx_nodeâ%_native_batch_norm_legit_no_training_7 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_7, %p_d3_1_1_weight, %p_d3_1_1_bias, %b_d3_1_1_running_mean, %b_d3_1_1_running_var, 0.1, 1e-05), kwargs = {})Jd
 pkg.torch.onnx.name_scopesF['', 'd3', 'd3.1', 'd3.1.1', '_native_batch_norm_legit_no_training_7']JÜ
 pkg.torch.onnx.stack_traceÁFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 152, in forward
@@ -282,11 +282,11 @@ getitem_21node_Conv_160"Conv*
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-Æ	
+û	
 
-getitem_21relu_7node_relu_7"ReluJ√
-	namespaceµ: train_corner_net.CornerNet/d3: torch.nn.modules.container.Sequential/d3.1: torch.nn.modules.container.Sequential/d3.1.2: torch.nn.modules.activation.ReLU/relu_7: aten.relu.defaultJÃ
-pkg.torch.onnx.class_hierarchy©['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
+getitem_21relu_7node_relu_7"ReluJª
+	namespace≠: __main__.CornerNet/d3: torch.nn.modules.container.Sequential/d3.1: torch.nn.modules.container.Sequential/d3.1.2: torch.nn.modules.activation.ReLU/relu_7: aten.relu.defaultJƒ
+pkg.torch.onnx.class_hierarchy°['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
 pkg.torch.onnx.fx_nodeo%relu_7 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_21,), kwargs = {})JD
 pkg.torch.onnx.name_scopes&['', 'd3', 'd3.1', 'd3.1.2', 'relu_7']Jù
 pkg.torch.onnx.stack_trace˛File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 152, in forward
@@ -297,7 +297,7 @@ getitem_21relu_7node_relu_7"ReluJ√
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-Ó
+ﬁ
 relu_7
  
 val_91upsample_bilinear2dnode_upsample_bilinear2d"Resize*
@@ -309,24 +309,24 @@ half_pixel†*
 nearest_mode"floor†*
 	antialias †*
 extrapolation_value    †*&
-keep_aspect_ratio_policy"stretch†J[
-	namespaceN: train_corner_net.CornerNet/upsample_bilinear2d: aten.upsample_bilinear2d.vecJ`
-pkg.torch.onnx.class_hierarchy>['train_corner_net.CornerNet', 'aten.upsample_bilinear2d.vec']J∂
+keep_aspect_ratio_policy"stretch†JS
+	namespaceF: __main__.CornerNet/upsample_bilinear2d: aten.upsample_bilinear2d.vecJX
+pkg.torch.onnx.class_hierarchy6['__main__.CornerNet', 'aten.upsample_bilinear2d.vec']J∂
 pkg.torch.onnx.fx_nodeõ%upsample_bilinear2d : [num_users=1] = call_function[target=torch.ops.aten.upsample_bilinear2d.vec](args = (%relu_7, None, False, [2.0, 2.0]), kwargs = {})J9
 pkg.torch.onnx.name_scopes['', 'upsample_bilinear2d']Já
 pkg.torch.onnx.stack_traceiFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 156, in forward
     nn.functional.interpolate(
-õ
+ã
 upsample_bilinear2d
 relu_5catnode_cat"Concat*
-axis†J?
-	namespace2: train_corner_net.CornerNet/cat: aten.cat.defaultJT
-pkg.torch.onnx.class_hierarchy2['train_corner_net.CornerNet', 'aten.cat.default']Jú
+axis†J7
+	namespace*: __main__.CornerNet/cat: aten.cat.defaultJL
+pkg.torch.onnx.class_hierarchy*['__main__.CornerNet', 'aten.cat.default']Jú
 pkg.torch.onnx.fx_nodeÅ%cat : [num_users=1] = call_function[target=torch.ops.aten.cat.default](args = ([%upsample_bilinear2d, %relu_5], 1), kwargs = {})J)
 pkg.torch.onnx.name_scopes['', 'cat']Jw
 pkg.torch.onnx.stack_traceYFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 154, in forward
     torch.cat(
-£
+ì
 cat
 u2.0.weight
 u2.0.weight_bias
@@ -335,10 +335,10 @@ getitem_24node_Conv_162"Conv*
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†J€
-	namespaceÕ: train_corner_net.CornerNet/u2: torch.nn.modules.container.Sequential/u2.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_8: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJ…
-pkg.torch.onnx.class_hierarchy¶['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']Jú
+pads@@@@†J”
+	namespace≈: __main__.CornerNet/u2: torch.nn.modules.container.Sequential/u2.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_8: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJ¡
+pkg.torch.onnx.class_hierarchyû['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']Jú
 pkg.torch.onnx.fx_nodeÅ%_native_batch_norm_legit_no_training_8 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_8, %p_u2_1_weight, %p_u2_1_bias, %b_u2_1_running_mean, %b_u2_1_running_var, 0.1, 1e-05), kwargs = {})JZ
 pkg.torch.onnx.name_scopes<['', 'u2', 'u2.1', '_native_batch_norm_legit_no_training_8']JÄ
 pkg.torch.onnx.stack_trace·File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 153, in forward
@@ -347,11 +347,11 @@ getitem_24node_Conv_162"Conv*
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-«
+µ
 
-getitem_24relu_8node_relu_8"ReluJï
-	namespaceá: train_corner_net.CornerNet/u2: torch.nn.modules.container.Sequential/u2.2: torch.nn.modules.activation.ReLU/relu_8: aten.relu.defaultJ£
-pkg.torch.onnx.class_hierarchyÄ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
+getitem_24relu_8node_relu_8"ReluJå
+	namespace: __main__.CornerNet/u2: torch.nn.modules.container.Sequential/u2.2: torch.nn.modules.activation.ReLU/relu_8: aten.relu.defaultJö
+pkg.torch.onnx.class_hierarchyx['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
 pkg.torch.onnx.fx_nodeo%relu_8 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_24,), kwargs = {})J:
 pkg.torch.onnx.name_scopes['', 'u2', 'u2.2', 'relu_8']Jó
 pkg.torch.onnx.stack_trace¯File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 153, in forward
@@ -360,7 +360,7 @@ getitem_24relu_8node_relu_8"ReluJï
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-¯
+Ë
 relu_8
  
 val_91upsample_bilinear2d_1node_upsample_bilinear2d_1"Resize*
@@ -372,25 +372,25 @@ half_pixel†*
 nearest_mode"floor†*
 	antialias †*
 extrapolation_value    †*&
-keep_aspect_ratio_policy"stretch†J]
-	namespaceP: train_corner_net.CornerNet/upsample_bilinear2d_1: aten.upsample_bilinear2d.vecJ`
-pkg.torch.onnx.class_hierarchy>['train_corner_net.CornerNet', 'aten.upsample_bilinear2d.vec']J∏
+keep_aspect_ratio_policy"stretch†JU
+	namespaceH: __main__.CornerNet/upsample_bilinear2d_1: aten.upsample_bilinear2d.vecJX
+pkg.torch.onnx.class_hierarchy6['__main__.CornerNet', 'aten.upsample_bilinear2d.vec']J∏
 pkg.torch.onnx.fx_nodeù%upsample_bilinear2d_1 : [num_users=1] = call_function[target=torch.ops.aten.upsample_bilinear2d.vec](args = (%relu_8, None, False, [2.0, 2.0]), kwargs = {})J;
 pkg.torch.onnx.name_scopes['', 'upsample_bilinear2d_1']Já
 pkg.torch.onnx.stack_traceiFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 167, in forward
     nn.functional.interpolate(
-©
+ô
 upsample_bilinear2d_1
 relu_3cat_1
 node_cat_1"Concat*
-axis†JA
-	namespace4: train_corner_net.CornerNet/cat_1: aten.cat.defaultJT
-pkg.torch.onnx.class_hierarchy2['train_corner_net.CornerNet', 'aten.cat.default']J†
+axis†J9
+	namespace,: __main__.CornerNet/cat_1: aten.cat.defaultJL
+pkg.torch.onnx.class_hierarchy*['__main__.CornerNet', 'aten.cat.default']J†
 pkg.torch.onnx.fx_nodeÖ%cat_1 : [num_users=1] = call_function[target=torch.ops.aten.cat.default](args = ([%upsample_bilinear2d_1, %relu_3], 1), kwargs = {})J+
 pkg.torch.onnx.name_scopes['', 'cat_1']Jw
 pkg.torch.onnx.stack_traceYFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 165, in forward
     torch.cat(
-•
+ï
 cat_1
 u1.0.weight
 u1.0.weight_bias
@@ -399,10 +399,10 @@ getitem_27node_Conv_164"Conv*
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@@@@†J€
-	namespaceÕ: train_corner_net.CornerNet/u1: torch.nn.modules.container.Sequential/u1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_9: aten._native_batch_norm_legit_no_training.defaultJV
-!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJ…
-pkg.torch.onnx.class_hierarchy¶['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']Jú
+pads@@@@†J”
+	namespace≈: __main__.CornerNet/u1: torch.nn.modules.container.Sequential/u1.1: torch.nn.modules.batchnorm.BatchNorm2d/_native_batch_norm_legit_no_training_9: aten._native_batch_norm_legit_no_training.defaultJV
+!pkg.onnxscript.rewriter.rule_name1FuseBatchNormIntoConv, RemoveOptionalBiasFromConvJ¡
+pkg.torch.onnx.class_hierarchyû['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.batchnorm.BatchNorm2d', 'aten._native_batch_norm_legit_no_training.default']Jú
 pkg.torch.onnx.fx_nodeÅ%_native_batch_norm_legit_no_training_9 : [num_users=1] = call_function[target=torch.ops.aten._native_batch_norm_legit_no_training.default](args = (%conv2d_9, %p_u1_1_weight, %p_u1_1_bias, %b_u1_1_running_mean, %b_u1_1_running_var, 0.1, 1e-05), kwargs = {})JZ
 pkg.torch.onnx.name_scopes<['', 'u1', 'u1.1', '_native_batch_norm_legit_no_training_9']JÄ
 pkg.torch.onnx.stack_trace·File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 164, in forward
@@ -411,11 +411,11 @@ getitem_27node_Conv_164"Conv*
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\batchnorm.py", line 210, in forward
     return F.batch_norm(
-«
+µ
 
-getitem_27relu_9node_relu_9"ReluJï
-	namespaceá: train_corner_net.CornerNet/u1: torch.nn.modules.container.Sequential/u1.2: torch.nn.modules.activation.ReLU/relu_9: aten.relu.defaultJ£
-pkg.torch.onnx.class_hierarchyÄ['train_corner_net.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
+getitem_27relu_9node_relu_9"ReluJå
+	namespace: __main__.CornerNet/u1: torch.nn.modules.container.Sequential/u1.2: torch.nn.modules.activation.ReLU/relu_9: aten.relu.defaultJö
+pkg.torch.onnx.class_hierarchyx['__main__.CornerNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Jâ
 pkg.torch.onnx.fx_nodeo%relu_9 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%getitem_27,), kwargs = {})J:
 pkg.torch.onnx.name_scopes['', 'u1', 'u1.2', 'relu_9']Jó
 pkg.torch.onnx.stack_trace¯File "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 164, in forward
@@ -424,7 +424,7 @@ getitem_27relu_9node_relu_9"ReluJï
     input = module(input)
   File "C:\Users\eimam\AIGP\.venv\Lib\site-packages\torch\nn\modules\activation.py", line 143, in forward
     return F.relu(input, inplace=self.inplace)
-ç
+˝
 relu_9
 head.weight
 	head.biasheatmapnode_conv2d_10"Conv*
@@ -432,9 +432,9 @@ getitem_27relu_9node_relu_9"ReluJï
 auto_pad"NOTSET†*
 	dilations@@†*
 strides@@†*
-pads@ @ @ @ †Jk
-	namespace^: train_corner_net.CornerNet/head: torch.nn.modules.conv.Conv2d/conv2d_10: aten.conv2d.defaultJw
-pkg.torch.onnx.class_hierarchyU['train_corner_net.CornerNet', 'torch.nn.modules.conv.Conv2d', 'aten.conv2d.default']J®
+pads@ @ @ @ †Jc
+	namespaceV: __main__.CornerNet/head: torch.nn.modules.conv.Conv2d/conv2d_10: aten.conv2d.defaultJo
+pkg.torch.onnx.class_hierarchyM['__main__.CornerNet', 'torch.nn.modules.conv.Conv2d', 'aten.conv2d.default']J®
 pkg.torch.onnx.fx_nodeç%conv2d_10 : [num_users=1] = call_function[target=torch.ops.aten.conv2d.default](args = (%relu_9, %p_head_weight, %p_head_bias), kwargs = {})J7
 pkg.torch.onnx.name_scopes['', 'head', 'conv2d_10']J£
 pkg.torch.onnx.stack_traceÑFile "C:\Users\eimam\AIGP\tools\train_corner_net.py", line 175, in forward
@@ -471,10 +471,9 @@ main_graph*_Bstem.0.0.weightj
 length663552p*`0êBu1.0.weightj 
 locationcorner_net.onnx.dataj
 offset315552j
-length248832p*⁄0Bhead.weightJ¿©!æã‘;ˆ∫éæÛÁ/æª‰æ÷Í˛<‚ßæ2ñóæı–.ΩÚ¿=˚å°=X¬Ω%ΩÉæôñÅæœ√"=Ï¬Wæ/¬_æîr=æ¥ æœdêæCÅæÃ≠xætD6æ'Öaæ¢0àæª§Äæ,ïò<á¯=NHÒ∫Kæ5g;æ“eæ\eöº4PºÀèæ[CÑæU«ŒΩı\=ﬁUß=ö™ñ=àÏ+æ 7å=ëÉæ]âz=”¨:æ≥
-Çæ6yÉæE∞4æ*B	head.biasJC_æ*|Bstem.0.0.weight_biasJ`iıøΩsõømT∆æ∏ZíæUæñ?˘ﬁ6> ¥Ωør4æ? ’tøå~êø!ê?«2°?∫«
-?b}ä?÷⁄??Ä5=∂àö?§5†ævàñ?ßvz?4ó4?Û¡øtAø÷ø*|Bstem.1.0.weight_biasJ`I§,?Êê`æé,øÖöÇ?¿Kß>lËÁ<|}(?	`g?5ˆΩ»≥=ﬁ<Äøóv»øﬁÎL>Œn>∫	L?ÎlÚ>ªô2æO©/øYs0?äÙâæã◊äø{¥D?ª¸>>∏\>*€0Bd1.0.0.weight_biasJ¿≥ôæ˚Æ*ø˚?†Q?œ?ÀPø∞’êæla…? )æ'ì>ÚÁ,?3O´æÚk?gP—={|ò=ÇæπÉ?ä<äæÇöîø◊4øTM?¢?@C>`#)?HÎ?ûÜÌ<0}`æ"b˝>ìôæº¡qø››
-?ñÕoæÌU9æon?7«∞=u6?î`@º=öö>:õ,?& ?*óÈæ'‹X?‘∞úæaH‡>h‰æñÃKø≠óÿ=T˙>*€0Bd1.1.0.weight_biasJ¿Œ«∞?—ÉœΩÉÉ"æ\O>≠•>(¬>‡<√?Uπf?£¨!Ω^?ü?|•æ)á?©l?¢Œ?¸3=ôH3?dLæ∫f>*≠†=9‡>cÂ£?ˇı}æ;¶?¶b7>’ ]?1#Ü?Êˆ<ænÈÇ?65ã> 06?$ü<>cÜ“>Ó˜≠?<˜ä?Z?˜)*?˘¥Êæ≤0ﬁ?@~u?°ªø¨¢#>jsA?y42?to?Ë5>tµƒæ3Iä?_òÉ>*X`Bd2.0.0.weight_biasj 
+length248832p*⁄0Bhead.weightJ¿K}æ7="*ΩÕ~=≈?æ¢ÍÑæ¬ÛBæùC=ï|=≠q¯;V@,æCíætûsæˇ=læ%>Yæ≤i·=®ˇ«Ω'¡V=Ù“7æI ;Sãæ˛m}=∫hÑæ°ïyæa3˛;¢0;æAÏQæãvÉæ—ngæ\DÄæ¯eÉæ3‹àæzFænﬂïæpÁïæN°^æ-k=Tä=ÿ˘sækΩsæªÙìæu†=„Ï<≠ìü<∑*ãæi∫ÖæKeæ™0Ω*B	head.biasJá]7æ*|Bstem.0.0.weight_biasJ`T˚'>¸Œı>+«Ä?Tﬁ•?â?’•øq≈æúC>úc>r4FΩärf?OÚ˜æû~?\∞Ω¿œ™?ÿ∆´øºûô?`Éı>îÑ?4c÷>Ãmöæ–ƒiøäeÖ>Âÿmæ*|Bstem.1.0.weight_biasJ`ØYqΩMÙ>PW?ı~Y?Xù?Æk!>Ñzøﬁ«Iæ&.√ª_∫Ωj_>>¢£2>ìÎ¢?vhæ(ü%æ Â>éæøÈ:?"≠êøR9é>ÀG?2°qæü˛#ø¿úæ*€0Bd1.0.0.weight_biasJ¿L´ûΩb-@?^Â>ÿû>É€P?y—(? ˛ßøÄ·H?úÈæ©jµæåÑÜ?“˛Ü>ûâH?é-¸>∫÷éæ5≈Ëæx1Ä>Ó$πæß˚°>¢∫Ò>Ô≤?…f?πÉøΩl–ºˇ?¢ÎΩN˛L>ï.®æ~Ÿ©>…›æ>e®Ëæ¿æ%üE>¡´Ñ?]çc?B(¿>Dg?€-ø
+
+™>t¢/ΩDòøª;?Ÿz;æ<KÎæDG]>ábπ>˜9√>ƒ7∂>*€0Bd1.1.0.weight_biasJ¿&î·?r^˝ºhaX?õ¨r?˙Î€æœDÈ>»[?m˛)>ä=	?≈∂?*D?8‚7=ﬂ}ø©[>œØè?äù?’Ö∫?*{J>Ãæ?∆è=EÅ?˜Ñr?ïÕ=¡Íø–ƒü?√,?:5∑?˝M!?◊‹Ü?¶HW>UËü?‹1Eø∞Ù¥?z√>7≤¿>Ë?"4u>ºfπæí;‹=4yÌ>-¸g=ùÄ?E®D?lH6øÙ∞®?‘ÁK?±ù>ÆÎ>*X`Bd2.0.0.weight_biasj 
 locationcorner_net.onnx.dataj
 offset0j
 length384p*Z`Bd2.1.0.weight_biasj 
@@ -489,8 +488,7 @@ main_graph*_Bstem.0.0.weightj
 length384p*Y`Bu2.0.weight_biasj 
 locationcorner_net.onnx.dataj
 offset1536j
-length384p*Ÿ0Bu1.0.weight_biasJ¿æ≤y?üï>f2æ°?∆úÏ>›MÜ>hQ?g@|O–æxª§ªx~å>_§\ø^≈€?r•?öÕ4>N§Â?»XÚ?æ|@¬?•› ?⁄‘•?ﬁóä>Tº¢>AúÆ>hæ?ôù?hSèøï?ZÅî>ºøÉ? _?(UG?®"æŒC?XDÌ?JM>íÑæÂ˚z>T
-ÿ=?XΩOox?}:æ¶Êô?ùìÃæ‹ÎΩ,–É? Ú∆?Ö¨Y>*Bval_91J  Ä?  Ä?   @   @Z≈
+length384p*Ÿ0Bu1.0.weight_biasJ¿Bôæ§"?ƒ9ÒøR˘~?tæ?yˇ«?·f@mDø¶,æB?∫Àxæ˛¢ï>g∆?›ç>h¥æ(|??~LÛæ'Œ,?69@"ˆ≠ø^F>Cá?Øw"@Ê›ç?EÄ(?,Ñ-?,=N@H∏£?P9@nS¨>!7?AÜ?æG!@Œrà?T6Ω¥.?›*ø~√3?`øl?EKñ?Çz?5HS?0ﬁ7øÁÑ>Ñbx?Xñ5@w ø*Bval_91J  Ä?  Ä?   @   @Z≈
 crop
 
 n

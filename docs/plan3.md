@@ -88,35 +88,36 @@ Known weaknesses, ranked by expected cost to lap time:
 
 | # | Weakness | Evidence | When it bites |
 |---|---|---|---|
-| 1 | **The twitch (OPEN)** — attempt 14 visibly twitchier than classical runs | operator observation, 2026-07-31 | every leg; blocks the ladder (jitter scales with speed) |
-| 2 | Mid-run recovery cost | the attempt-14 gate-3 miss cost ~20 s (splits 16.53→37.57) | any miss ruins that run's time |
+| 1 | **Handover promotion on thin/smeared cluster fields (THE open class, §13.15)** — phantom (g2→3 ×3: runs 13/14/16) and offset/floor-level anchors (g4→5: run 15, suspected floor REFLECTIONS); both variants reproduce in fake_sim (flagship 0/4, e2e main fails). Policy patches saturated (§13.11) — next lever is the cluster field itself (reflection rejection / far-range geometry) or promotion deferral. | §13.10–§13.15 | every handover; the dominant DNF source at 3 m/s |
+| 2 | Mid-run recovery — the FREEZE half is FIXED (§13.15 desperate re-anchor, offline-validated; live pending); the ~20 s recovery COST stands; launch-slide gate-0 miss (17, §13.5 landmine) and detector-blind searches (17) remain | attempts 14–17 | any miss |
 | 3 | Launch + gate-0 leg fat | best 5.75 s for 10.7 m (≈1.9 m/s) | every run, ~3–4 s |
 | 4 | Course unknown past gate 7 | attempt 14 died at gate 7 | completion + everything downstream |
 | 5 | Crossing clips at speed | impulse scales with v; sim crash-detector ends tumbling runs | the ladder's upper rungs |
 
-**Twitch diagnosis plan (do OFFLINE first, one change only):** hypotheses in
-order — (a) net corner jitter frame-to-frame (the net is an epoch-23
-checkpoint of a 60-epoch schedule; training was interrupted accidentally —
-FINISH IT, rule 6 permitting, then re-export ONNX and re-run the §13.12
-validation battery); (b) hybrid dispatch flapping at the 40 px boundary
-(net and gradient refiners disagree by ~1 px systematically → alternating
-position steps → correction jitter; fix would be hysteresis on
-`net_max_side_px`); (c) anchor churn from probation/re-anchor interplay.
-Discriminate by replaying the attempt-14 bundle vs the attempt-9 bundle and
-comparing fix-to-fix innovation variance and anchor movement — attribute
-before touching anything.
+**Twitch diagnosis DONE (2026-07-31, §13.13):** all three hypotheses failed
+offline — (a) the epoch-23 net is CLEANER than gradient (static scatter +
+replay corrections); (b) dispatch flap exists (systematic ~0.31 m
+inter-refiner range offset at the boundary) but at ~1–2 flaps/s it is not a
+measured cost — hysteresis NOT applied; (c) anchor movement pre-miss was
+lower than attempt 9's. Gyro double-difference: clean-leg motion equal
+between runs; roughness localizes at clips/recovery/terminal phases. Real
+finding: the g2→3 phantom promotion + probation's vision-live dead spot
+(fixless phantom pursuit freezes the clock) — see weakness #2. Re-measure
+the cluster field once the 60-epoch net lands before touching promotion.
 
 ## 3. Phase A′ — finish the net, kill the twitch, complete the course
 
-1. **Finish training** (machine idle; the accidental stop left it at epoch
-   23, val 1.51 px and still improving):
-   `uv run --group ml python tools/train_corner_net.py runs/corner_ds --out models/corner_net`
-   then re-export happens automatically at the end; re-run validation:
-   eval_perception (pad corpus + synthetic seed 7 — hybrid must hold p50
-   ≈2.4 %, p95 latency < 26 ms), run-9 and run-13 bundle replays, closed-loop
-   suite. Consider rebuilding the dataset first with the newest frame dirs
-   (attempts 9–14 already included through attempt 13; attempt 14+ add
-   real net-era frames — marginal, optional).
+1. **Finish training — DONE (§13.14)**: 60 epochs, best val 1.286 px
+   (ep 39, vs 1.511 at the flown ep-23 checkpoint; backup at
+   `models/corner_net_ep23/`). Battery: pad 95.6 % held; synthetic seed 7
+   p50 1.71 %/p95 5.72 % (better than ep-23's 2.36/6.96); run-13 replay's
+   §13.11 phantom ELIMINATED (true gate 3 promoted); attempt-14 replay
+   phantom gone, 1017 fixes (was 379), + tentative gate-7 anchor
+   (110.7, 8.9, −7.0). OUTSTANDING before flight: latency re-measure and
+   the flagship `test_planner_full_course` re-adjudication — it failed 2×
+   on a ~50 %-loaded machine (wrong-cluster promotion at handover; zero
+   code change since the §13.12 green) — BOTH need a quiet machine.
+   Dataset rebuild with attempt-14 frames remains optional/marginal.
 2. **Diagnose + fix the twitch** (§2 plan; ONE offline-validated change).
 3. **Fly to completion at 3 m/s.** Deliverables unchanged: first recorded
    time; the course map (gate count, per-leg vectors/turn angles/heights

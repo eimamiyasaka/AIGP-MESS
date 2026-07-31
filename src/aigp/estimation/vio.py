@@ -238,6 +238,21 @@ class VisualInertialEstimator:
         # _try_reanchor for why sigma, not plane side, is the discriminator).
         self.reanchor_s = float(p.get("vio_reanchor_s", 2.5))
         self.reanchor_tol_max = float(p.get("vio_reanchor_tol_max_m", 10.0))
+        # Desperate re-anchor tier (sim_findings2 §13.15): the cap above
+        # deadlocks MISS recovery — after a wrong-anchor plane crossing every
+        # genuine cluster sits one-to-several gate spacings from the junk
+        # anchor (measured live, attempt 15: the drone hovered 25 s beside
+        # READY height-legal clusters of n=173/102/59, all 12-45 m from the
+        # stale anchor, and re-anchor refused every one → guaranteed DNF).
+        # Past this many seconds of fix starvation the cap no longer protects
+        # anything: it is double the planner's 4 s fix_timeout, so pursuit is
+        # long abandoned and there is no mid-leg pursuit left to hijack —
+        # re-anchor to the NEAREST admissible ready cluster beyond the
+        # previous plane (nearest anywhere if none beyond), cap ignored.
+        # Worst case it picks the wrong real gate: a wrong-gate pursuit costs
+        # ~10-20 s and re-enters this same recovery; the frozen search it
+        # replaces is a certain DNF.
+        self.reanchor_desperate_s = float(p.get("vio_reanchor_desperate_s", 8.0))
         # Anchor probation (sim_findings2 §13.12): a freshly promoted anchor
         # that receives ZERO accepted fixes within this window is a phantom —
         # a real gate down-track confirms within frames (a misclustered blob
@@ -730,17 +745,43 @@ class VisualInertialEstimator:
         # absorb larger drifts — but still below any plausible gate spacing,
         # or a "next gate only" view after a long blackout re-anchors wrong).
         tol = min(self.assoc_base_m + self.assoc_sigma * self._sig_p, self.reanchor_tol_max)
-        ready = [
+        admissible = [
             c
             for c in self._clusters
-            if c.count >= self.anchor_min_frames
-            and math.dist(c.mean(), anchor.pos) <= tol
-            and self._anchor_candidate_ok(c.mean())
+            if c.count >= self.anchor_min_frames and self._anchor_candidate_ok(c.mean())
         ]
-        if not ready:
+        ready = [c for c in admissible if math.dist(c.mean(), anchor.pos) <= tol]
+        if ready:
+            self._reanchor_t_us = self._t_us
+            self._anchor_from(max(ready, key=lambda c: c.count), probation=False)
             return
+        # Desperate tier (§13.15): deep fix starvation means the anchor is
+        # junk and the capped gate above will never accept a genuine cluster
+        # again — the measured attempt-15 deadlock. Only FRESH clusters
+        # qualify (actively fed within reanchor_s): during a vision-dead
+        # window there are no fixes to regain and firing would grab stale
+        # leftovers (measured: the attempt-14 replay's blind miss-recovery
+        # window re-anchored onto the expired phantom-family cluster).
+        # Prefer clusters beyond the previous gate plane (down-track);
+        # nearest to the drone wins, mirroring _try_anchor's selection.
+        if (self._t_us - self._fix_t_us) / 1e6 < self.reanchor_desperate_s:
+            return
+        fresh_us = int(self.reanchor_s * 1e6)
+        admissible = [c for c in admissible if self._t_us - c.last_t_us <= fresh_us]
+        if not admissible:
+            return
+        cand = admissible
+        if self._prev_plane is not None:
+            point, normal = self._prev_plane
+            beyond = [
+                c
+                for c in cand
+                if sum((m - pt) * n for m, pt, n in zip(c.mean(), point, normal, strict=True)) > 0.0
+            ]
+            if beyond:
+                cand = beyond
         self._reanchor_t_us = self._t_us
-        self._anchor_from(max(ready, key=lambda c: c.count), probation=False)
+        self._anchor_from(min(cand, key=lambda c: math.dist(c.mean(), self._p)), probation=False)
 
     def _handover(self, new_index: int) -> None:
         self._race_index = new_index

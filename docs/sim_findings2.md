@@ -796,6 +796,209 @@ The §13.11 pivot, built and offline-validated the same afternoon:
   Full closed-loop suite green (flagship + end-to-end + vio course).
   Flight config flipped: `real3391.toml` now `refine = "net"`.
 
+### 13.13 The attempt-14 "twitch" attributed (2026-07-31, offline instruments only — no knob changed)
+
+Instruments: 90 Hz command-delta stats (`commands.jsonl`), gyro
+double-difference (actual high-frequency motion), an instrumented replay
+(per-fix correction steps, velocity/yaw kicks, anchor movement, 40 px
+dispatch flaps of the pursued gate), static-scene detector scatter on the
+pad corpus, threat-2 clip timeline vs splits, and run.log trace forensics.
+Comparison baseline: attempt 9 (classical perception, "cleanest pace yet").
+
+- **All three §2-plan3 hypotheses FAIL offline.**
+  (a) *Undertrained-net corner jitter*: REFUTED — on the static pad corpus
+  at the ~43 px boundary size the epoch-23 net is CLEANER than the gradient
+  refiner (consecutive-frame corner step 2.79 px mean vs 3.83; range std
+  0.68 m vs 0.90), and in the replayable pre-miss window its correction
+  steps are smaller (net small-quad p50 0.038–0.051 m vs gradient
+  0.045–0.095 in attempt 9).
+  (b) *Dispatch flapping*: the mechanism exists but is minor — the two
+  refiners disagree SYSTEMATICALLY by ~0.31 m range at 10.7 m (~3 %), so a
+  flap is a ±0.3 m innovation step, but the pursued-gate flap rate is only
+  ~1–2/s and corrections stayed small. No hysteresis applied: it would be
+  a fix without a measured cost.
+  (c) *Anchor churn*: REFUTED pre-miss — attempt-14 anchor movement
+  0.77–1.73 m per 5 s vs attempt-9's 0.87–3.03.
+- **Estimator-level, the net run is cleaner than the classical run on every
+  measured axis** (velocity kicks p50 0.015–0.066 m/s vs 0.048–0.114; yaw
+  kicks equal ~0.005 rad; position steps and anchor movement smaller).
+- **Physical motion says the cruise legs did not twitch.** Gyro
+  double-difference on clean racing legs is EQUAL between the runs
+  (~0.03–0.05); every elevated bucket coincides with a crossing clip, the
+  miss recovery, or the terminal phase. Attempt 14's racing-phase clips: 3
+  (≤2.2 kg·m/s, similar to attempt 9's 2); its ten remaining threat-2
+  strikes (incl. 8.8 and 6.7) are all post-gate-7 death throes. Command
+  streams show mildly elevated sign-flip fractions (roll 0.38–0.45 vs
+  0.24–0.38) at equal delta magnitude — micro-chatter with no measurable
+  physical consequence.
+- **Verdict: "the twitch" is not a cruise-flight perception/estimation
+  regression.** The visible roughness decomposes into crossing clips, the
+  ~20 s phantom recovery, and the terminal strikes. Per "attribute before
+  touching", NOTHING was changed for it.
+- **The measured 20 s cost driver: the g2→3 phantom promotion (§13.11
+  mechanism), now survivable but slow.** run.log trace: at the g2→3
+  handover the flight promoted a phantom at (46.8, 18.5) — nearest
+  admissible beyond the g2 plane at 13.6 m vs the true gate-3 cluster's
+  15.9 m — fix age climbed to 3.9 s with zero associations (the phantom
+  signature); the phantom pursuit pointed the camera away from every gate,
+  so the VISION-LIVE probation clock froze (no detections 20–30 s) and
+  expiry could not fire; recovery came at ~33 s via `_try_reanchor` to the
+  true gate 3 at (50.6, 9.9). After it, gates 3–6 tracking was pristine
+  (fix age 0.00–0.04 s continuous, σ 0.1–0.35 m). Probation's dead spot is
+  measured: it only ticks while vision is live, and a phantom pursuit
+  starves it by construction.
+- **Replay non-authoritativeness RE-CONFIRMED (§13.8), now with a failure
+  to recover:** the replay promoted the same phantom but — unlike the
+  flight — never re-anchored and accepted ZERO fixes for the remaining
+  50 s while handovers kept riding race-status increments. Bundle replays
+  of net-era flights are only trustworthy up to the first promotion
+  divergence; cross-check the run.log trace ALWAYS.
+- Misc measured: session IMU rate varies build-side (93.2 Hz attempt 9 vs
+  104.6 attempt 14 — both above the "83–87" doctrine); the inter-refiner
+  0.31 m offset should shrink when the 60-epoch retrain lands (the net is
+  trained on classical-confident labels) — re-measure `det_scatter` then.
+- **Next lever (owner-direction-consistent):** finish the 60-epoch net,
+  re-run the validation battery, and re-measure the g2→3 cluster field in
+  the attempt-14/run-13 replays. Only if the phantom persists under the
+  finished net, consider ONE offline-validated promotion change (e.g.
+  count-weighted nearest, or probation ticking on planner-time during a
+  fixless pursuit) — the promotion machinery remains measured-fragile
+  territory (rule 8).
+
+### 13.14 60-epoch corner net: training complete + validation battery (2026-07-31 evening)
+
+Training rerun (no resume support — full 60-epoch restart): **best val
+corner error 1.286 px @ epoch 39** (epoch-23 checkpoint that flew attempt
+14: 1.511), ONNX re-exported to `models/corner_net/corner_net.onnx`. The
+flown epoch-23 model is preserved at `models/corner_net_ep23/`.
+
+Battery results (machine at ~40–55 % background load throughout — Chrome/
+Zoom/Slack; every accuracy number below is load-independent, every latency
+number is NOT and needs a quiet-machine re-measure):
+
+- **eval_perception**: pad corpus 95.6 % (gate held, 0 FP); synthetic
+  seed 7 **p50 1.71 % / p95 5.72 %** vs the epoch-23 hybrid's 2.36/6.96 —
+  the finished net now matches classical's best p50 while keeping the
+  small-quad advantage. Latency figures from this pass are garbage (two
+  evals ran concurrently on the loaded machine); re-measure standalone.
+- **Run-13 bundle replay (the §13.11 phantom)**: the g2→3 handover now
+  promotes the TRUE gate 3 at (45.1, 2.5, −0.6) directly — the phantom
+  that killed run 13 is eliminated at the source, not just recovered from.
+- **Run-9 bundle replay**: all six handovers at the correct times, 654
+  accepted fixes across all 7 legs, gate 6 anchored at h ≈ 7.0; long
+  straight legs 0/1 scale 0.96/1.00 (short/turny legs untrustworthy as
+  ever). The g2→3 handover still briefly promoted a phantom-ish cluster
+  (45.4, 14.1) — probation retired it in ~2 s (same as §13.12).
+- **Attempt-14 bundle replay**: the §13.13 phantom is GONE — g2→3 promotes
+  the true gate 3 at (43.9, 3.4, −1.2); **1017 accepted fixes vs 379 with
+  epoch-23** (whose replay died at 20 s); continuous tracking through every
+  post-recovery leg. Had this net flown attempt 14, the 20 s miss plausibly
+  never happens. **New course intel (cluster estimate, tentative): a gate-7
+  anchor at (110.7, 8.9, −7.0)** — the elevated section continues at ~7 m,
+  ~18 m past gate 6 bearing right of the gate-6 normal.
+- **Static pad-corpus scatter**: the inter-refiner range offset HALVED
+  (0.31 → 0.16 m at 10.7 m — the net converged toward its classical
+  teachers); consecutive-frame corner step 3.30 px (epoch-23: 2.79,
+  gradient: 3.83) — a small regression vs epoch-23, negligible (~0.1 % of
+  range) against the cluster-field gains above.
+- **Closed-loop suite: 8/9 green** (vio full course, vq2 end-to-end, and
+  the rest). **The flagship planner test (`test_planner_full_course`)
+  failed 3/3** — twice loaded, once on the quiet machine (25 % load) — so
+  it is NOT a load flake. Adjudicated as a **pre-existing promotion
+  marginality, not a regression**: the code is bit-identical to the
+  §13.12 green and to what flew attempt 14 (only model weights + docs
+  changed today). Mechanism (from the test's own trace; constants are
+  blackout@idx 2, miss@idx 4 — the injected miss never fired): the 1.5 s
+  blackout covers the gate-2 crossing, the g2→3 handover fires during the
+  dropout, and the promoted look-through cluster is a REAL gate ~14–20 m
+  beyond the true gate 3 (gate-relative error from `_gate_relative_error`,
+  datum-independent) — the k+2 look-through trap (§13.7). Fixes then
+  ASSOCIATE with the wrong-but-real gate, so probation confirms it and
+  re-anchor never goes stale; the drone crosses the non-active plane, the
+  genuine miss machinery fires, and recovery goes blind (fake_sim's
+  undamped world turns a blind search-hold into a runaway — §11
+  by-design). Whether gate 3's own cluster is READY at the handover
+  instant is a timing race — yesterday's single green pass drew the
+  winner. Same failure family as the live §13.10 attempts 10/11;
+  nearest-beyond-plane only helps when the true next gate has a ready
+  cluster. **Owner policy applied (speed-first, DNFs free): does not block
+  flying** — the risk class existed in the 7-gate attempt-14 code and the
+  finished net measurably shrinks it (readier, cleaner true-gate
+  clusters). Revisit with ONE offline-validated promotion change only if
+  it bites live under the new net.
+- **Quiet-machine gate cleared for flight**: canary 17/17 green (the
+  morning's 36–47 ms p95 latency failures confirmed as load flakes);
+  standalone hybrid latency with the 60-epoch net: mean 13.0 ms, p95
+  18.7 ms, max 23.9 ms — inside the 26 ms bound.
+
+### 13.15 Attempts 15–17 + the re-anchor deadlock fix (2026-07-31 late evening)
+
+Three Training runs with the 60-epoch net (all 3 m/s): **5 gates
+(`20260731T194643Z`/frames_attempt15), 3 gates (`…194849Z`/16, 15 threat-2
+strike chain), 0 gates (`…194958Z`/17)** — all `lost_visual` after a 20 s
+search. Within yesterday's distribution (1,1,1,6,2,2,1,3,7): NOT a
+regression, the same stochastic failure class sampling.
+
+- **The 60-epoch net is exonerated as today's variable**: like-for-like
+  replays of attempts 15/16 under ep-23 vs 60-epoch weights produce
+  virtually identical streams (16: 791 vs 792 dets, 362 vs 362 accepted;
+  15: 2087/695 vs 2092/694). Hybrid dispatch means both nets share the
+  classical proposals that drive clustering.
+- **Failure anatomy (from traces, all three runs):**
+  17 — gate-0 miss: healthy pursuit to the ~3 m blind zone, crossed the
+  believed plane within ~1 m laterally, no increment ⇒ true lateral error
+  > 3 m: the §13.5 launch-transient slide (landmine confirmed at 3 m/s);
+  the ensuing search was detector-blind (replay: ~0 detections in the
+  whole scan — hovering behind gate 0, oblique views only).
+  16 — g2→3 promoted the (44.0, 17.4) PHANTOM (the §13.13 family, again,
+  live, despite the finished net; the offline attempt-14 replay's "phantom
+  gone" was the §13.8 replay-authority trap); one 9 s recovery worked,
+  then a 15-strike chain ended it.
+  15 — g4→5 anchored (85, −9, +0.2): floor-level z, ~9 m off run-9's
+  gate 5 in a datum that matched at gate 4 to 0.3 m; fixes self-confirmed
+  it for 7 s (§13.11 signature); plane-cross miss; then THE DEADLOCK
+  (below). Suspected contributor to floor-level/offset clusters: **floor
+  reflections of the glowing gates** — the cluster dump shows a persistent
+  sighting family projecting BELOW floor level (h −1.4…−1.9, n=64, killed
+  by the −0.5 floor veto) plus near-floor members that slip through and
+  drag cluster means down. UNVERIFIED (needs a det_probe frame check) —
+  candidate perception fix later.
+- **The measured deadlock (the fix's justification):** after 15's miss,
+  the estimator hovered 25 s beside READY, height-legal, un-retired
+  clusters (n=173/102/59, refreshed continuously) — every one 12.7–43 m
+  from the junk anchor, and `vio_reanchor_tol_max_m = 10` refused them
+  all; σ pegged at 15, fix age ran to 24 s, guaranteed DNF. The cap's
+  anti-hijack purpose is void in this regime: pursuit was abandoned at the
+  4 s `fix_timeout_s` long before.
+- **CHANGE (one, code, `vio.py _try_reanchor`): desperate re-anchor
+  tier.** Past `vio_reanchor_desperate_s` (default 8 s = 2× the planner's
+  fix_timeout) of fix starvation, re-anchor to the nearest admissible
+  ready cluster beyond the previous plane (nearest anywhere if none
+  beyond), ignoring the 10 m cap — but only among FRESH clusters (fed
+  within `reanchor_s`): during a vision-dead window there are no fixes to
+  regain, and the attempt-14 replay measured a stale-phantom grab without
+  the freshness guard. Probation-exempt like all re-anchors (§13.12).
+  Worst case is a wrong-real-gate pursuit (~10–20 s, re-enters this same
+  recovery); it replaces a certain frozen DNF.
+- **Validation (rule 8):** attempt-15 dump — deadlock broken, desperate
+  fires at 8 s starvation onto the fresh (96.8, −13.0) cluster, σ 11.9 →
+  0.24, fixes resume instantly. Run-9 and run-13 replays bit-identical to
+  pre-fix. Attempt-14 replay: racing phase identical, 884 accepted fixes
+  (2.3× the flown ep-23's 379), all legs tracked. Canary 17/17, ruff
+  clean. Closed-loop suite 7/9: flagship FAILED (4/4 today) and the e2e
+  main race FAILED twice — **both are the pre-existing idx-3 handover
+  promotion race** (flagship: wrong-cluster variant; e2e: NO-cluster
+  variant, `anchor=None` from the increment onward, a state in which
+  `_try_reanchor` never executes) — the desperate tier is mechanically
+  uninvolved in every suite failure, pre- and post-fix alike.
+- **OPEN (now the #1 class): handover promotion on thin/smeared cluster
+  fields** — live g2→3 phantom ×3 (runs 13/14/16), live g4→5 offset (15),
+  fake_sim idx-3 both variants at high rate today (flagship 0/4, e2e main
+  1/3). Policy patches are saturated (§13.11); candidate directions:
+  fix the cluster field itself (reflection rejection; far-range
+  inner/outer reconciliation §13.8) or promotion deferral until a
+  candidate wins N cross-checked fixes. NOT attempted tonight.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |
