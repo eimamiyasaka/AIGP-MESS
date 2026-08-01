@@ -1,0 +1,35 @@
+# Self-measured course memory (tools/build_course_hints.py).
+# Fair play: derived from OUR OWN run bundles only (owner ruling
+# 2026-08-01, sim_findings2 §13.18). leg = median crossing-to-crossing
+# vector; via_cross_m = mid-leg avoidance offset (+ = left of track),
+# emitted where >=2 runs recorded mid-leg threat-2 strikes.
+
+[gates.g1]
+leg = [16.1, 9.4, -2.7]  # n=14 runs
+
+[gates.g2]
+leg = [8.3, 2.5, 0.7]  # n=12 runs
+
+[gates.g3]
+leg = [9.6, -8.0, 1.3]  # n=11 runs
+
+[gates.g4]
+leg = [15.2, -15.5, 0.4]  # n=7 runs
+via_cross_m = 2.5  # 7 runs clipped mid-leg
+
+[gates.g5]
+leg = [19.0, -8.4, -0.3]  # n=3 runs
+
+[gates.g6]
+leg = [14.3, 0.4, -4.9]  # n=3 runs
+
+[gates.g7]
+leg = [12.4, 9.6, -0.1]  # n=2 runs
+
+# HAND-SEEDED (sim_findings2 §13.18) — never split-confirmed, keep reviewing:
+[gates.g8]
+leg = [3.9, 12.2, 0.6]   # run-36 anchored approach, ribbon-through frame-confirmed;
+                         # died 0.9 m off-centre at this gate (alignment clip)
+[gates.g9]
+leg = [4.6, 14.2, 2.2]   # PROVISIONAL: the "beam gate" (§13.17) — run 32 physically
+                         # flew its aperture; ribbon exits g8 up-right toward it

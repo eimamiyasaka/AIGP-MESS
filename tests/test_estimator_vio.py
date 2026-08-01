@@ -851,6 +851,66 @@ def test_fluke_handover_retires_the_crossing_position():
     )
 
 
+# ---- course-memory promotion prior (§13.18) --------------------------------------
+
+
+def test_hint_prior_promotes_thin_fresh_gate_at_handover():
+    """§13.18 (the measured idx-6→7 field): at a blind-turn handover the TRUE
+    next gate is the freshest, thinnest cluster (n=3, age 0.1 s — floored)
+    while a one-ahead gate carries 10x the count. A course-memory leg hint
+    must pick the true gate instantly, count floor overridden."""
+    true_c = (17.0, -9.0, -1.0)
+    ahead_c = (25.0, 10.0, -1.0)
+    f = _Feeder({"course_hints_legs": {"1": [7.0, -9.0, -1.0]}})  # pred: gate0+leg
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor gate0 at (10,0,0)
+
+    thin_left = [4]
+
+    def both(fid, t_us):
+        dets = _sighting(ahead_c, conf=0.6)(fid, t_us)
+        if thin_left[0] > 0:
+            thin_left[0] -= 1
+            dets += _sighting(true_c, conf=0.6)(fid, t_us)
+        return dets
+
+    f.run(1.0, detect=both)                       # ahead ~33, true 4 (floored)
+    est = f.run(0.1, gate_index=1)
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, true_c) < 1.0, (
+        f"hint prior failed to promote the true gate: {est.gate_position}"
+    )
+
+
+def test_hint_absent_or_unmatched_is_noop():
+    """No hint (or a hint matching nothing) must leave promotion exactly as
+    §13.16 doctrine defines it: count floor drops the thin cluster, the
+    heavy candidate wins."""
+    thin_c = (17.0, -9.0, -1.0)
+    heavy_c = (25.0, 10.0, -1.0)
+    for hints in ({}, {"course_hints_legs": {"1": [30.0, 30.0, 0.0]}}):
+        f = _Feeder(hints)
+        f.run(1.5)
+        f.run(1.0, detect=_gate0_detect())
+
+        thin_left = [4]
+
+        def both(fid, t_us, thin_left=thin_left):
+            dets = _sighting(heavy_c, conf=0.6)(fid, t_us)
+            if thin_left[0] > 0:
+                thin_left[0] -= 1
+                dets += _sighting(thin_c, conf=0.6)(fid, t_us)
+            return dets
+
+        f.run(1.0, detect=both)
+        est = f.run(0.1, gate_index=1)
+        assert est.gate_position is not None
+        assert math.dist(est.gate_position, heavy_c) < 1.0, (
+            f"hints={hints}: promotion changed without a matching hint: "
+            f"{est.gate_position}"
+        )
+
+
 # ---- look-through handover ------------------------------------------------------
 
 GATE1_C = (20.0, 5.0, 0.0)

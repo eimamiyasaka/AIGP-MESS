@@ -327,6 +327,20 @@ class VisualInertialEstimator:
         # "the camera sees something".
         self.det_seen_max_range_m = float(p.get("vio_det_seen_max_range_m", 45.0))
         self.det_seen_min_conf = float(p.get("vio_det_seen_min_conf", 0.15))
+        # Course-memory promotion prior (§13.18, owner-approved fair play:
+        # self-measured leg vectors from OUR OWN past bundles, injected by
+        # run_vq2 from config/course_hints.toml). At a promotion for gate k,
+        # candidates within hint_tol of (previous crossing + leg_k) are
+        # preferred AND exempt from the count floor — the §13.17 idx-6→7
+        # field had the real gate at n=3/age 0.1 s when the handover fired
+        # (floored, invisible until then) while a one-ahead gate carried
+        # n=33; the prior picks the right one instantly instead of waiting
+        # for displacement. SOFT: with no hint, or no candidate near the
+        # prediction, behaviour is exactly unchanged.
+        self.hint_tol_m = float(p.get("vio_hint_tol_m", 6.0))
+        self._hint_legs: dict[int, Vec3] = {}
+        for key, leg in (p.get("course_hints_legs") or {}).items():
+            self._hint_legs[int(key)] = (float(leg[0]), float(leg[1]), float(leg[2]))
         self.imu_stale_s = float(p.get("vio_imu_stale_s", 0.5))
         # Real capture->correction latency is transport + detector + queue: a
         # loaded machine measurably pushes it past 150 ms, and every
@@ -742,14 +756,37 @@ class VisualInertialEstimator:
         )
         return [c for c in cands if c.count >= floor]
 
+    def _hint_prediction(self) -> Vec3 | None:
+        """Predicted position of the gate being promoted (previous crossing +
+        the memorized leg vector), or None without a hint/crossing."""
+        if self._race_index is None or self._prev_plane is None:
+            return None
+        leg = self._hint_legs.get(self._race_index)
+        if leg is None:
+            return None
+        point = self._prev_plane[0]
+        return (point[0] + leg[0], point[1] + leg[1], point[2] + leg[2])
+
+    def _hint_matches(self, cands: list[_Cluster]) -> list[_Cluster]:
+        pred = self._hint_prediction()
+        if pred is None:
+            return []
+        return [c for c in cands if math.dist(c.mean(), pred) <= self.hint_tol_m]
+
     def _try_anchor(self) -> None:
         self._expire_clusters()
-        ready = [
+        admissible = [
             c
             for c in self._clusters
             if c.count >= self.anchor_min_frames and self._anchor_candidate_ok(c.mean())
         ]
-        ready = self._count_floor(ready)
+        ready = self._count_floor(admissible)
+        # Course-memory prior (§13.18): prior-backed candidates override the
+        # count floor — the true next gate is routinely the FRESHEST, thinnest
+        # cluster at a blind-turn handover.
+        hinted = self._hint_matches(admissible)
+        if hinted:
+            ready = hinted
         if not ready:
             return
         if self._prev_plane is not None:
@@ -877,7 +914,10 @@ class VisualInertialEstimator:
             return
         fresh_us = int(self.reanchor_s * 1e6)
         admissible = [c for c in admissible if self._t_us - c.last_t_us <= fresh_us]
+        hinted = self._hint_matches(admissible)  # §13.18 prior, same override
         admissible = self._count_floor(admissible)
+        if hinted:
+            admissible = hinted
         if not admissible:
             return
         cand = admissible

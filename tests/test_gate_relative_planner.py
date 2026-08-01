@@ -340,6 +340,20 @@ def test_miss_detected_returns_to_approach_side_slower():
     assert _speed(sp) == pytest.approx(3.0 * 0.6)
 
 
+def test_via_offset_applied_far_and_tapered_at_switch():
+    """§13.18 course-memory avoidance: the approach aim shifts cross-track
+    (+ = left of track = (-n_y, n_x)) by the full via magnitude far out and
+    tapers to zero by the switch distance — crossing geometry untouched."""
+    t = [0.0]
+    p = _flying(t, _est((0.0, 0.0, -2.0)), course_hints_via={"0": 2.0})
+    sp = p.next_setpoint(_est((5.0, 0.0, -2.0)), _vs())   # d = -15: full offset
+    assert sp.position[1] == pytest.approx(2.0), "full via offset expected far out"
+    sp = p.next_setpoint(_est((14.5, 0.0, -2.0)), _vs())  # d = -5.5: w = 0.25
+    assert sp.position[1] == pytest.approx(0.5), "via must taper near the switch"
+    sp = p.next_setpoint(_est((16.0, 0.0, -2.0)), _vs())  # inside switch: through aim
+    assert sp.position[1] == pytest.approx(0.0), "no offset inside the switch"
+
+
 def test_wrong_gate_anchor_swap_refunds_the_retry():
     """§13.17: the estimator swapping the anchor to a DIFFERENT gate after a
     miss (blacklist/displacement — the position jumps > wrong_gate_jump_m)

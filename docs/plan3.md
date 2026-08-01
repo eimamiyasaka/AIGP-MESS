@@ -65,27 +65,32 @@ the blind-search exit fired 2× and saved ~12 s each. New best penetration
 idx-6→7 wrong-gate promotion + no-displacement deadlock (§13.17, weakness
 #1 below).
 
-**Uncommitted work** (if the tree is clean, this was committed since): the
-§13.17 wall-breaker set, owner-approved scope 2026-08-01 — anchor
-displacement (`vio_displace_*`), wrong-gate blacklist
-(`vio_wrong_gate_*`), fluke-crossing backstop fix (`_handover` retires the
-crossing position + takes the prev-plane from the crossing), the
-detection_age quality gate (`vio_det_seen_*`), and the planner's
-wrong-gate retry refund (`wrong_gate_jump_m`); 6 new unit tests; toml
-comment docs; docs §13.17. Validation highlights: replay matrix inert on
-9/11/13/14/15/18/19 (11 diffed IDENTICAL vs a stashed baseline), fires
-onto the real gate 7 on 31 (+0.25 s) and 32 (+0.7 s); **the flagship
-`test_planner_full_course` is GREEN again** (was documented-red 5/8 —
-wrong-cluster promotion at handover is exactly the displaced class).
+**Uncommitted work** (if the tree is clean, this was committed since), two
+stacked change-sets, both offline-validated:
+1. The **§13.17 wall-breaker set** — anchor displacement
+   (`vio_displace_*`), wrong-gate blacklist (`vio_wrong_gate_*`),
+   fluke-crossing backstop fix, detection_age quality gate
+   (`vio_det_seen_*`), planner retry refund (`wrong_gate_jump_m`) —
+   **validated LIVE by attempts 34–40** (run 36: real gate 7 crossed,
+   8 gates / 48.45 s best, zero wrong-gate tours). Also flipped the
+   flagship `test_planner_full_course` red→green.
+2. The **§13.18 set** — course memory v1
+   (`tools/build_course_hints.py` + `config/course_hints.toml`; estimator
+   promotion prior `vio_hint_tol_m` with count-floor exemption, planner
+   `via_cross_m` mid-leg avoidance incl. the parked-jet dodge), fail-fast
+   `recover_budget_s` 6, and the Phase C 3→4 m/s rung in real3391.toml.
+   Hint replays: 31 promotes the real g7 DIRECTLY, 13's decoy promotion
+   gone, 36 all-real handovers; 4 m/s clean path green offline (injected
+   miss recovery fails at 4.0 — accepted, owner no-recovery directive).
 Suggested message:
-`fix: anchor displacement + wrong-gate blacklist/refund + det-age gate (13.17)`.
+`feat: wrong-gate wall-breaker (13.17) + course memory v1 / fail-fast / 4 m/s rung (13.18)`.
 
-**Owner fair-play ruling (2026-08-01): course memory from OUR OWN past
-attempts' telemetry is ALLOWED** (promotion/search prior, never a blind
-waypoint source; spec §9.3 only bans transmitted track data). This is the
-next rung after the wall-breaker set validates — per-index leg vectors are
-datum-stable run-to-run within a few metres (§13.17 anchor tables) and it
-unlocks turn anticipation for the Phase C speed ladder.
+**Owner rulings (2026-08-01): course memory from OUR OWN attempts is
+ALLOWED** (prior, never blind waypoints) — now implemented as
+`config/course_hints.toml` (rebuild with `tools/build_course_hints.py`
+after each session; hand-seeded g8/g9 entries need review once crossed) —
+and **recovery is worthless** (a completion outside the top 10 has no
+value): fail fast, refly, spend everything on clean-run speed.
 
 The stack that flew attempt 14 (7 gates): `run_vq2` + `real3391.toml` →
 corner-net hybrid perception (net only < 40 px apparent side, classical
@@ -298,3 +303,4 @@ Raising `command_rate_hz` toward <100 Hz stays last (measure that it helps).
 | 2026-07-31 | 3.0/3.0 | 3,3/? | DNF ×2 | attempts 18+19 (§13.16): g2→3 promoted the 7-count decoy over the 50–97-count REAL gate 3 — deterministic; blind pursuit, blind 20 s search. Fix: count floor + absolute probation cap |
 | 2026-07-31 | 3.0/3.0 | 1,1,2/? | DNF ×3 | attempts 20–22 (§13.16): anchor-offset clips (short g1 fragment / 1.4 m-low g2) → miss → 0/3 blind searches; 21 add launch-leg clip (§13.5) + 20 s post-reset flail. Fix: race_reset stop + 8 s blind-search exit |
 | 2026-08-01 | 3.0/3.0 | 5,4,4,5,2,1,1,**7**,**8**,4/? | DNF ×10 | attempts 24–33 (§13.17): §13.16 all validated live; NEW BEST 8 gates / 50.45 s (32). Wall: idx-6→7 wrong-gate promotion (31/32); g3→4 aircraft-corridor clips at sub-metre altitude (25/26/33); floor-level idx-5 gate grounded 24; launch clips in 24/29 (§13.5, ~2/10 tax) |
+| 2026-08-01 | 3.0/3.0 | 5,0,**8**,4,3,2,5/? | DNF ×7 | attempts 34–40 (§13.18): §13.17 wall-breaker validated live — 36 crossed the REAL gate 7 and died 0.9 m off gate 8's centre at **48.45 s** (best time); zero wrong-gate tours (misses=0 everywhere). Killers: the PARKED JET on the g3→4 leg (7 runs/2 sessions), blind-zone frame clips (35 g0 / 39 g1 / 36 g8), dead searches. Fix: course memory v1 (legs+vias) + fail-fast 6 s + the 4 m/s rung |

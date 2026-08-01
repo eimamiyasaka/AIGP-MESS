@@ -1300,6 +1300,105 @@ addressed: the ribbon-bearing discriminator (revisit only if displacement
 proves insufficient live), the g3→4 aircraft-corridor clip margin, the
 §13.5 launch clip (~2/10 tax), and the near-floor scrape belt.
 
+### 13.18 Attempts 34–40: wall-breaker validated live at 8 gates/48.45 s; the parked-jet corridor; course memory v1 + the 4 m/s rung (2026-08-01)
+
+Seven Training runs at 3 m/s on the (uncommitted) §13.17 wall-breaker set.
+Mapping: 34 `20260801T110620Z` (5 gates), `110724Z` (6-s interrupted false
+start, no evidence), 35 `110730Z` (**0 gates**), 36 `110817Z` (**8 gates /
+48.45 s — best time yet, −2.0 s**), 37 `110931Z` (4), 38 `111035Z` (3),
+39 `111144Z` (2), 40 `111232Z` (5). Owner directive received with this
+data: **speed-first is absolute — no further investment in recovery once
+off-track** (a completion outside the top 10 is worthless).
+
+- **§13.17 validated live:** run 36 anchored and crossed the REAL gate
+  idx-7 at (107.3,−8.3,−6.8) — the §13.17 wall — and continued to the real
+  gate idx-8's plane. Every failure this session had `misses=0`: the
+  wrong-gate touring pattern is gone.
+- **Gate idx-8 IDENTIFIED: (111.2,3.9,−6.2)** (flight-frame). Run 36's
+  approach frames show the ribbon threading it and exiting up-right toward
+  the §13.17 "beam gate" (115.8,18.1,−4.0) — which is therefore almost
+  certainly gate idx-9 (also retro-explains run 32's endgame: it flew
+  through gate 9's aperture while the sim wanted gate 8). Run 36 died
+  0.9 m low-left of gate 8's centre (threat-2 2.78 → tumble → reset) with
+  fix age 0.95–2 s at the plane — the §13.15/§13.16 blind-zone alignment
+  clip, ONE aperture-width from 9 gates.
+- **THE PARKED JET (the single biggest loss source): a fighter's nose sits
+  ON the g3→4 leg line** at gate-relative (+5,−5.5)±2 from the g3
+  crossing, body parked on the −y side; frame-confirmed, with the RIBBON
+  visibly bowing around it. Hit by **7 runs across two sessions** (34/36/
+  37/40 + 25/26/33; impulse 1.3–6.1 — 37's 6.12 canopy strike near-fatal).
+  Strike severity is a ±1 m lottery on the g3 crossing-exit spread.
+- Other losses: 35 clipped gate 0's frame at launch (§13.5 slide family;
+  ~1.5/10 runs die at/near launch — still open); 39 clipped gate 1; the
+  post-clip 20 s searches never recover (now 0-for-12+ since §13.16) and
+  grind the floor (t1 2 300–4 400) — pure waste under the owner directive.
+- COLLISION message fields decoded en passant: for threat-2,
+  `horizontal_minimum_delta` IS the impulse the bridge logs;
+  `altitude_minimum_delta` carries no consistent meaning (0–332 across
+  identical-class strikes) — no dodge-side signal there.
+
+**Changes (course memory v1 + fail-fast + the Phase C rung):**
+
+1. **`tools/build_course_hints.py` + `config/course_hints.toml`** (owner
+   fair-play ruling 2026-08-01: self-measured from OUR OWN bundles only):
+   per gate index, the median crossing-to-crossing `leg` vector (7 legs,
+   n=2–14 runs) and `via_cross_m` mid-leg avoidance offsets where ≥2 runs
+   recorded mid-leg threat-2 strikes — the tool independently derived
+   **via +2.5 m (left of track) for the g4 leg from the 7 jet clips**,
+   matching the frame analysis. Hand-seeded: g8 leg (run-36 anchored
+   approach, ribbon-confirmed) and PROVISIONAL g9 (the beam gate).
+2. **Estimator promotion prior** (`course_hints_legs` injected by
+   run_vq2/replay_vio; `vio_hint_tol_m` 6.0): candidates within tol of
+   (previous crossing + leg_k) are preferred and EXEMPT from the count
+   floor (the §13.17 field had the real gate at n=3/age 0.1 s — floored —
+   when the handover fired). Soft: no hint or no match → §13.16 behaviour
+   byte-identical. Also applied in the desperate tier.
+3. **Planner via offsets** (`course_hints_via`, `via_taper_m` 4.0): the
+   approach aim shifts cross-track by the via magnitude far out, tapering
+   to ZERO at the switch distance — crossing geometry untouched.
+4. **Fail-fast** (`real3391.toml`, live-only): `recover_budget_s` 20→6.
+5. **Phase C rung 3→4 m/s** (`real3391.toml`, live-only): cruise/crossing
+   4.0, `[control] max_speed` 4.0, `miss_grace_s` 1.2→0.9 (status is 4 Hz;
+   1 m/tick at 4 m/s). Criterion met per plan3 §5: run 36 was clean
+   through the known 8 gates at 3.0. Physics note: blind-zone drift error
+   ∝ 1/v (less time blind), clip impulse ∝ v — watch strike severity.
+
+**Validation (2026-08-01):** units 112/112 across estimator/planner/mission
+(3 new: hint promotion, hint no-op, via taper); lint clean. Hint-on
+replays (`--config real3391.toml`, which now names the hints file;
+replay_vio learned the same injection): **31 promotes the REAL gate 7
+DIRECTLY at the fatal handover** (no wrong promotion at all); 32 had no
+real-g7 cluster at its handover (nothing to hint) → the §13.17
+displacement backstop still fixes it at +0.7 s — the layers compose; 36
+replays all 8 handovers onto real gates and its idx-8 promotion lands
+2.3 m from the hand-seeded g8 prediction; **13 (guard case): the decoy
+promotion is GONE — the real gate 3 promotes instantly** instead of via
+the 3.5 s probation retire. Bundle-config replays (no hints key) are
+byte-identical to §13.17 behaviour by construction. Closed-loop at the
+new rung (scratchpad 4.0/4.0/0.9 variant of the flagship, no hints):
+**clean path GREEN** — idx-3 by 25 s with gate-relative error ~1 m and
+σ 0.09 (vs ~30 s at 3.0) — but the INJECTED 3.8 m-fault miss recovery
+FAILS at 4 m/s (recovers at 3.0; at 4.0 the excursion diverges → crash →
+post-crash slide to the timeout). **Accepted deliberately under the
+owner's no-recovery directive: a live miss at 4 m/s is a written-off run.
+If the live rung shows clean-path failures (not recovery failures), drop
+back to 3.0 — same-mechanism rule, plan3 §5.** Offline suites
+(default.toml, no hints file): `test_vio_full_course` GREEN; the flagship
+`test_planner_full_course` is measured BISTABLE on unchanged code paths —
+green standalone this morning (80 s, §13.17 validation), back to the
+§13.16-documented 5/8 signature twice this afternoon (injected idx-4 miss
+recovers, dies in an idx-5 search; hints verified inert without config
+keys — identical logic). The failing segment is the injected-fault
+RECOVERY path, worthless per the owner directive; §13.15 adjudication
+stands (does not block). If it matters later, the fix belongs to the
+recovery machinery, not promotion.
+
+**Open after this set:** launch hardening (35's gate-0 clip; §13.5 —
+next set's top candidate with the g1 split also ~1 s fat), blind-zone
+crossing accuracy (36's 0.9 m clip at g8 — speed helps, aim margins not
+yet touched), the course past gate 9 (unknown), and retiring the 20 s
+search entirely if 6 s still proves too generous.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

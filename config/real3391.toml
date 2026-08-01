@@ -81,7 +81,13 @@ start_margin_ms = 200     # extra hold after race_start_boot_time_ms (false star
 bringup_timeout_s = 60.0  # telemetry + race status + anchored gate deadline
 require_fix_in_bringup = true  # demand a gate anchor before committing (pad sees gate 0)
 launch_timeout_s = 15.0   # proceed to race even if the planner never leaves takeoff
-recover_budget_s = 20.0   # continuous planner search -> stop "lost_visual"
+recover_budget_s = 6.0    # continuous planner search -> stop "lost_visual".
+                          # LIVE-ONLY delta (§13.18): searches are 0-for-12+
+                          # since §13.16 and the owner ruled recovery
+                          # worthless (speed-first) — fail fast, refly.
+course_hints_file = "config/course_hints.toml"  # §13.18 self-measured course
+                          # memory (legs -> estimator promotion prior, vias ->
+                          # planner mid-leg avoidance); run_vq2 injects it
 blind_search_budget_s = 8.0  # search with ZERO raw detections since entry -> stop early
                              # (detector-blind scans never recovered, sim_findings2
                              # §13.16); one seen detection restores the full budget
@@ -192,6 +198,14 @@ vio_anchor_height_max_m = 12.0
 # the approach-from-below shape (approach_below_m/floor_margin_m/
 # vertical_gain/vertical_speed_max — the 20° camera up-tilt bottom-clips a
 # level approach from ~7-8 m out, measured live, sim_findings2 §12).
+# LIVE-ONLY §13.18: Phase C speed rung 3 -> 4 m/s (run 36 was clean through
+# the 8 known gates at 3.0 — plan3's move-up criterion — and the owner call
+# is speed-first). miss_grace_s scales down with speed (status is 4 Hz; at
+# 4 m/s the drone covers 1 m per status tick). Move back to 3.0 only on a
+# repeated same-mechanism failure at this rung (plan3 §5).
+cruise_speed = 4.0
+crossing_speed = 4.0
+miss_grace_s = 0.9
 hover_x = 0.0
 hover_y = 0.0
 hover_z = -2.0
@@ -204,7 +218,7 @@ hover_yaw = 0.0
 # MEASURED hover: 0.266 (VQ1 settled hold, re-bracketed 0.257-0.272 on 3391).
 hover_thrust = 0.266
 pos_p = 1.0        # position error -> velocity reference [1/s]
-max_speed = 3.0    # cruise velocity cap [m/s] (per-setpoint override possible)
+max_speed = 4.0    # cruise velocity cap [m/s] (§13.18 rung; per-setpoint override possible)
 vel_p = 3.5        # velocity error -> acceleration [(m/s^2)/(m/s)]
 vel_i = 0.4        # integral gain (anti-windup: conditional + clamped)
 vel_d = 0.0

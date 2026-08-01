@@ -94,7 +94,16 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = load_config(args.config or args.bundle / "config.toml")
-    vio = VisualInertialEstimator(dict(cfg.estimation))
+    estimation = dict(cfg.estimation)
+    hints_file = cfg.mission_dict.get("course_hints_file")
+    if hints_file and Path(hints_file).exists():
+        # Same §13.18 course-memory injection as run_vq2 (soft prior; a
+        # bundle config without the key replays exactly as flown).
+        from aigp.vq2 import load_course_hints
+        legs, _vias = load_course_hints(Path(hints_file))
+        estimation["course_hints_legs"] = legs
+        print(f"course hints: {len(legs)} legs from {hints_file}")
+    vio = VisualInertialEstimator(estimation)
     det = GateDetector(dict(cfg.perception), attitude=vio.attitude_view())
 
     # Tap the scale accumulator's raw fixes for the long-baseline regression.

@@ -53,6 +53,21 @@ class _FrameSavingPerception:
         return self._inner.process_frame(frame_id, image, sim_time_ns, state)
 
 
+def load_course_hints(path: Path) -> tuple[dict[str, list], dict[str, float]]:
+    """Parse config/course_hints.toml (course memory v1, sim_findings2
+    §13.18 — self-measured from OUR OWN bundles by
+    tools/build_course_hints.py, owner-approved fair play) into the
+    (legs, vias) dicts the estimator/planner constructors consume. A missing
+    file raises — a typo must not silently fly hint-less."""
+    import tomllib
+
+    gates = tomllib.loads(path.read_text(encoding="utf-8")).get("gates", {})
+    legs = {k.lstrip("g"): v["leg"] for k, v in gates.items() if "leg" in v}
+    vias = {k.lstrip("g"): float(v["via_cross_m"])
+            for k, v in gates.items() if "via_cross_m" in v}
+    return legs, vias
+
+
 def run_vq2(config_path: Path, *, mode: str | None = None,
             reset_first: bool = False,
             save_frames: Path | None = None) -> Path:
@@ -68,9 +83,19 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
     config_path = Path(config_path)
     cfg = load_config(config_path)
 
-    vio = VisualInertialEstimator(dict(cfg.estimation))
+    estimation = dict(cfg.estimation)
+    planning = dict(cfg.planning)
+    hints_file = cfg.mission_dict.get("course_hints_file")
+    if hints_file:
+        legs, vias = load_course_hints(Path(hints_file))
+        estimation["course_hints_legs"] = legs
+        planning["course_hints_via"] = vias
+        log.info("course hints: %d legs, %d via offsets from %s",
+                 len(legs), len(vias), hints_file)
+
+    vio = VisualInertialEstimator(estimation)
     detector = GateDetector(dict(cfg.perception), attitude=vio.attitude_view())
-    planner = GateRelativePlanner(dict(cfg.planning))
+    planner = GateRelativePlanner(planning)
     controller = CascadeRateController(dict(cfg.control))
     mission = VQ2Mission(dict(cfg.mission_dict), planner=planner,
                          controller=controller, estimator=vio, mode=mode)

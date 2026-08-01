@@ -123,6 +123,16 @@ class GateRelativePlanner:
         # 32's endgame burned 105 s touring wrong gates at 0.8 m/s because
         # every wrong-gate miss decayed the speed like an alignment miss.
         self.wrong_gate_jump_m = float(cfg.get("wrong_gate_jump_m", 5.0))
+        # Course-memory via offsets (§13.18, self-measured fair play): a
+        # signed cross-track offset (+ = left of track) applied to the
+        # APPROACH aim of legs where past runs recorded mid-leg strikes —
+        # e.g. the parked jet on the g3→4 leg, hit by 7 of 17 runs. The
+        # offset tapers to ZERO by the switch distance, so crossing geometry
+        # is untouched; magnitude comes from the hints file.
+        self._via: dict[int, float] = {}
+        for key, off in (cfg.get("course_hints_via") or {}).items():
+            self._via[int(key)] = float(off)
+        self.via_taper_m = float(cfg.get("via_taper_m", 4.0))
         # The return leg aims BEYOND the approach point and only hands back to
         # pursuit once past the switch distance — otherwise the re-approach
         # starts inside the blind-zone regime, aims straight at the through
@@ -320,6 +330,12 @@ class GateRelativePlanner:
             # is lower; never below floor_margin_m above pad level.
             aim = (aim[0], aim[1],
                    min(aim[2] + self.approach_below_m, -self.floor_margin_m))
+            via = self._via.get(est.gate_index) if est.gate_index is not None else None
+            if via:
+                # Mid-leg avoidance (constructor comment): full offset far
+                # out, tapering to zero at the switch distance.
+                w = min(1.0, (-d - self.switch_distance_m) / self.via_taper_m)
+                aim = (aim[0] - via * n[1] * w, aim[1] + via * n[0] * w, aim[2])
             speed = self._health_speed(est, max(self.min_speed,
                                                self.cruise_speed * scale))
         else:
