@@ -86,8 +86,13 @@ stacked change-sets, both offline-validated:
    (g8/g9 re-seeded), jet via 2.5→4.0, and the 4 m/s crossing-clip fix
    `approach_offset_m` 6 / `switch_distance_m` 6.5 in real3391.toml
    (plan3 §5's own lever; clean path re-validated in the 4 m/s smoke).
+4. The **§13.20 hint repair** (attempts 51–60 exposed the §13.18 hint
+   exemption blessing stale junk fragments): hint matches must be FRESH
+   (≤1 s), nearest-to-PREDICTION wins among matches, `vio_hint_tol_m` 4.0,
+   plus per-leg lineup geometry (`switch_leg_frac` 0.45 / `switch_min_m`
+   3.5 — short legs shrink the switch, long legs keep 6.5).
 Suggested message:
-`feat: wrong-gate wall-breaker (13.17) + course memory v1 / 4 m/s rung + lineup geometry (13.18-19)`.
+`feat: wall-breaker (13.17) + course memory v1 (13.18-19) + fresh-hint repair / per-leg lineup (13.20)`.
 
 **Owner rulings (2026-08-01): course memory from OUR OWN attempts is
 ALLOWED** (prior, never blind waypoints) — now implemented as
@@ -309,3 +314,4 @@ Raising `command_rate_hz` toward <100 Hz stays last (measure that it helps).
 | 2026-08-01 | 3.0/3.0 | 5,4,4,5,2,1,1,**7**,**8**,4/? | DNF ×10 | attempts 24–33 (§13.17): §13.16 all validated live; NEW BEST 8 gates / 50.45 s (32). Wall: idx-6→7 wrong-gate promotion (31/32); g3→4 aircraft-corridor clips at sub-metre altitude (25/26/33); floor-level idx-5 gate grounded 24; launch clips in 24/29 (§13.5, ~2/10 tax) |
 | 2026-08-01 | 3.0/3.0 | 5,0,**8**,4,3,2,5/? | DNF ×7 | attempts 34–40 (§13.18): §13.17 wall-breaker validated live — 36 crossed the REAL gate 7 and died 0.9 m off gate 8's centre at **48.45 s** (best time); zero wrong-gate tours (misses=0 everywhere). Killers: the PARKED JET on the g3→4 leg (7 runs/2 sessions), blind-zone frame clips (35 g0 / 39 g1 / 36 g8), dead searches. Fix: course memory v1 (legs+vias) + fail-fast 6 s + the 4 m/s rung |
 | 2026-08-01 | **4.0/4.0** | 0,3,2,1,1,4,2,4,4,1/? | DNF ×10 | attempts 41–50 (§13.19): pace transformed (gate-3 11.7–14.1 s vs 15.5+; 42 did 3 gates in 11.74 s) but gate-frame clips on the short legs = the rung's failure mode (turn radius 4.6 m = old switch 4.5). Fix: approach/switch 6/6.5; jet via 2.5→4.0 (48/49 still grazed); 6 s fail-fast worked |
+| 2026-08-01 | 4.0/4.0 | 0,2,3,1,3,2,2,2,2,2/? | DNF ×10 | attempts 51–60 (§13.20): clean g2 misses — MY §13.18 hint exemption promoted a stale junk fragment over the fresh real gate 2 (run 57 field: n=3/age 7.3 s beat n=19/age 0.0 on drone-nearness); 6.5 switch on the 8.2 m leg compounded. Fix: fresh-hint rule + nearest-to-prediction + tol 4.0 + per-leg switch geometry |

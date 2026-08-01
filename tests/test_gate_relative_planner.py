@@ -354,6 +354,26 @@ def test_via_offset_applied_far_and_tapered_at_switch():
     assert sp.position[1] == pytest.approx(0.0), "no offset inside the switch"
 
 
+def test_per_leg_geometry_shrinks_switch_on_short_legs():
+    """§13.20: a fixed 6.5 m switch on an 8.2 m leg enters crossing mode
+    1.7 m after the previous gate, mid-turn (runs 51-60 g2 misses). With the
+    leg known from course memory, switch = leg_frac x leg (floored) and the
+    approach offset tracks just inside it; hint-less gates keep config
+    geometry."""
+    t = [0.0]
+    p = _flying(t, _est((0.0, 0.0, -2.0)),
+                approach_offset_m=6.0, switch_distance_m=6.5,
+                course_hints_legs={"0": [8.0, 1.8, 0.0]})   # |leg| = 8.2
+    approach, switch = p._geom(0)
+    assert switch == pytest.approx(0.45 * 8.2, abs=0.02)
+    assert approach == pytest.approx(switch - 0.5, abs=0.02)
+    assert p._geom(1) == (6.0, 6.5), "hint-less gate must keep config geometry"
+    # At d = -5: outside the shrunken switch -> approach aim (config switch
+    # would already be in crossing mode aiming at centre + 5n).
+    sp = p.next_setpoint(_est((15.0, 0.0, -2.0)), _vs())
+    assert sp.position[0] == pytest.approx(20.0 - (0.45 * 8.2 - 0.5), abs=0.05)
+
+
 def test_wrong_gate_anchor_swap_refunds_the_retry():
     """§13.17: the estimator swapping the anchor to a DIFFERENT gate after a
     miss (blacklist/displacement — the position jumps > wrong_gate_jump_m)

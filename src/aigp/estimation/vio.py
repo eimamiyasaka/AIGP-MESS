@@ -337,7 +337,14 @@ class VisualInertialEstimator:
         # n=33; the prior picks the right one instantly instead of waiting
         # for displacement. SOFT: with no hint, or no candidate near the
         # prediction, behaviour is exactly unchanged.
-        self.hint_tol_m = float(p.get("vio_hint_tol_m", 6.0))
+        # Tolerance calibration (§13.20): 6.0 measurably ADMITTED the
+        # short-high junk-fragment family — run 57 promoted a phantom 4.9 m
+        # from the prediction at the g1→2 handover (count floor exempted!)
+        # and the 8.2 m leg at 4 m/s has no time to fix it (probation 2 s +
+        # grace 0.9 s > 2.05 s leg). 4.0 excludes that family while keeping
+        # the widest measured REAL hint hit (run 31's gate 7 at 3.4 m off a
+        # n=2-run leg prediction).
+        self.hint_tol_m = float(p.get("vio_hint_tol_m", 4.0))
         self._hint_legs: dict[int, Vec3] = {}
         for key, leg in (p.get("course_hints_legs") or {}).items():
             self._hint_legs[int(key)] = (float(leg[0]), float(leg[1]), float(leg[2]))
@@ -767,11 +774,28 @@ class VisualInertialEstimator:
         point = self._prev_plane[0]
         return (point[0] + leg[0], point[1] + leg[1], point[2] + leg[2])
 
-    def _hint_matches(self, cands: list[_Cluster]) -> list[_Cluster]:
+    def _hint_matches(self, cands: list[_Cluster]) -> tuple[Vec3, list[_Cluster]] | None:
+        """(prediction, fresh candidates within hint_tol of it), or None.
+
+        FRESH is load-bearing (§13.20): the hint exemption exists for a real
+        gate whose cluster is thin because it only just became visible
+        (run 31: n=3, age 0.1 s) — a STALE thin fragment left over from the
+        previous approach matches the same shape (run 57: n=3, age 7.3 s,
+        3.1 m from the prediction) and, hint-blessed past the count floor,
+        out-promoted the n=19 age-0.0 REAL gate on drone-nearness. Selection
+        among matches is nearest-to-PREDICTION for the same reason —
+        drone-nearness re-imports the §13.11 fragment bias."""
         pred = self._hint_prediction()
-        if pred is None:
-            return []
-        return [c for c in cands if math.dist(c.mean(), pred) <= self.hint_tol_m]
+        if pred is None or self._t_us is None:
+            return None
+        fresh_us = int(self.displace_fresh_s * 1e6)
+        matches = [
+            c
+            for c in cands
+            if self._t_us - c.last_t_us <= fresh_us
+            and math.dist(c.mean(), pred) <= self.hint_tol_m
+        ]
+        return (pred, matches) if matches else None
 
     def _try_anchor(self) -> None:
         self._expire_clusters()
@@ -781,12 +805,15 @@ class VisualInertialEstimator:
             if c.count >= self.anchor_min_frames and self._anchor_candidate_ok(c.mean())
         ]
         ready = self._count_floor(admissible)
-        # Course-memory prior (§13.18): prior-backed candidates override the
-        # count floor — the true next gate is routinely the FRESHEST, thinnest
-        # cluster at a blind-turn handover.
-        hinted = self._hint_matches(admissible)
-        if hinted:
-            ready = hinted
+        # Course-memory prior (§13.18/§13.20): fresh prior-backed candidates
+        # override the count floor — the true next gate is routinely the
+        # freshest, thinnest cluster at a blind-turn handover — and the
+        # BEST match to the prediction wins outright.
+        hint = self._hint_matches(admissible)
+        if hint is not None:
+            pred, matches = hint
+            self._anchor_from(min(matches, key=lambda c: math.dist(c.mean(), pred)))
+            return
         if not ready:
             return
         if self._prev_plane is not None:
@@ -914,10 +941,14 @@ class VisualInertialEstimator:
             return
         fresh_us = int(self.reanchor_s * 1e6)
         admissible = [c for c in admissible if self._t_us - c.last_t_us <= fresh_us]
-        hinted = self._hint_matches(admissible)  # §13.18 prior, same override
+        hint = self._hint_matches(admissible)  # §13.18/§13.20 prior, same rule
+        if hint is not None:
+            pred, matches = hint
+            self._reanchor_t_us = self._t_us
+            self._anchor_from(
+                min(matches, key=lambda c: math.dist(c.mean(), pred)), probation=False)
+            return
         admissible = self._count_floor(admissible)
-        if hinted:
-            admissible = hinted
         if not admissible:
             return
         cand = admissible

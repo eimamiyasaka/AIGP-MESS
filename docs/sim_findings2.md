@@ -1432,6 +1432,58 @@ Open, ranked: launch/gate-0 quality at 4 m/s (41 again; §13.5 slide —
 NEXT candidate), the g1/g2 short-leg crossings under the new geometry
 (first live test pending), the jet with via 4.0, then gate 8/9.
 
+### 13.20 Attempts 51–60: the hint exemption backfired on short legs — freshness + nearest-to-prediction + per-leg lineup geometry (2026-08-01)
+
+Ten runs on the §13.19 geometry (approach 6 / switch 6.5, via 4.0).
+Mapping 51–60 = `125404Z`…`125951Z`. **Gates 0,2,3,1,3,2,2,2,2,2 — worse
+than 41–50 — with a new dominant signature: clean MISSES at gate idx-2
+(several runs with ZERO threat-2 collisions).**
+
+**Root cause (run 57 dissected, trace + `--clusters` field): MY §13.18
+hint machinery introduced this failure.** At the g1→2 handover the field
+held the REAL gate 2 (n=19, age 0.0 s, 0.35 m from the hint prediction)
+AND a stale junk fragment (n=3, age 7.3 s, count-floor-flagged, ~3 m from
+the prediction, ~1.7 m high — the §13.15 offset family). Both matched the
+6 m hint window; the exemption saved the junk from the count floor; and
+nearest-to-DRONE ordering picked the junk (it under-ranges, so it is
+always nearer — §13.11's fragment bias re-imported inside the hint
+window). Without hints this exact field promotes CORRECTLY. The g2
+epidemic began precisely when hints first flew (41–50; 34–40 never died
+at g2) — the geometry change (§13.19) only shrank the correction window:
+on the 8.2 m leg at 4 m/s (2.05 s) probation (2 s) + grace (0.9 s) can
+never fire in time, and the 6.5 m switch left 1.7 m of approach regime.
+
+**Changes (offline-validated):**
+1. **Hint matches must be FRESH** (fed within `displace_fresh_s` 1.0 s —
+   reused knob): the exemption exists for a real gate that only just
+   became visible (run 31: n=3, age 0.1 s); a stale thin fragment matches
+   the same count shape but not the same age (run 57: age 7.3 s). This is
+   THE discriminator between the two measured n=3 cases — position could
+   not separate them (3.1 vs 3.4 m from prediction).
+2. **Among hinted candidates, nearest-to-PREDICTION wins** (was
+   nearest-to-drone), and a hint match now promotes directly.
+3. `vio_hint_tol_m` 6.0 → 4.0 (excludes the flight-datum 4.9 m junk
+   match; keeps run 31's widest real hit at 3.4 m).
+4. **Per-leg lineup geometry** (`switch_leg_frac` 0.45, `switch_min_m`
+   3.5): where course memory knows the leg, switch = 0.45×leg-length
+   (floored at 3.5), approach tracks 0.5 inside it — the 8.2 m g2 leg
+   gets a 3.7 m switch again while 15–19 m legs keep the §13.19 6.5 m
+   lineup. Config values remain the long-leg/hint-less geometry.
+
+**Validation:** units 114/114 (new: stale-fragment hint regression,
+per-leg geometry; fresh-thin hint test updated); lint clean. Replays:
+**57 now promotes the REAL gate 2 at the fatal handover** (junk excluded
+by freshness); **31 promotes the real gate 7 DIRECTLY** (fresh n=3 hint
+match — no displacement leg needed); 13's direct real-g3 promotion
+unchanged. En-passant intel (online, per standing directive): the public
+Elodin AIGP practice repo independently confirms our assumed camera
+model exactly (640×360, f=320 px, centre (320,180), 20° up-tilt) — the
+VQ1-spec intrinsics assumption is now double-sourced.
+
+Open, unchanged rank: launch/gate-0 (51 died there again), the jet with
+via 4.0 (first live test still pending — 51-60 never reached it
+cleanly... 52's 4.18 clip context unverified), gates 8/9, course past 9.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

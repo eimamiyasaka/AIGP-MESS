@@ -865,20 +865,47 @@ def test_hint_prior_promotes_thin_fresh_gate_at_handover():
     f.run(1.5)
     f.run(1.0, detect=_gate0_detect())            # anchor gate0 at (10,0,0)
 
-    thin_left = [4]
+    thin_every = [0]
 
     def both(fid, t_us):
         dets = _sighting(ahead_c, conf=0.6)(fid, t_us)
-        if thin_left[0] > 0:
-            thin_left[0] -= 1
+        thin_every[0] += 1
+        if thin_every[0] % 8 == 0:                # thin but FRESH (§13.20)
             dets += _sighting(true_c, conf=0.6)(fid, t_us)
         return dets
 
-    f.run(1.0, detect=both)                       # ahead ~33, true 4 (floored)
+    f.run(1.0, detect=both)                       # ahead ~33, true ~4 (floored)
     est = f.run(0.1, gate_index=1)
     assert est.gate_position is not None
     assert math.dist(est.gate_position, true_c) < 1.0, (
         f"hint prior failed to promote the true gate: {est.gate_position}"
+    )
+
+
+def test_hint_never_blesses_a_stale_fragment():
+    """§13.20 (run 57): a STALE fragment sitting near the prediction must
+    not be hint-promoted — the exemption is for gates being seen NOW; the
+    fresh real gate (farther from the prediction but within tol) wins."""
+    junk_c = (17.2, -8.7, -1.2)                   # 0.4 m from pred, goes stale
+    real_c = (19.0, -10.5, -1.5)                  # 2.5 m from pred, fresh
+    f = _Feeder({"course_hints_legs": {"1": [7.0, -9.0, -1.0]}})
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())
+
+    junk_left = [5]
+
+    def junk_burst(fid, t_us):
+        if junk_left[0] > 0:
+            junk_left[0] -= 1
+            return _sighting(junk_c, conf=0.6)(fid, t_us)
+        return []
+
+    f.run(0.3, detect=junk_burst)                 # junk cluster forms...
+    f.run(1.3, detect=_sighting(real_c, conf=0.6))  # ...then goes stale
+    est = f.run(0.1, gate_index=1)
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, real_c) < 1.0, (
+        f"stale near-prediction fragment was hint-promoted: {est.gate_position}"
     )
 
 

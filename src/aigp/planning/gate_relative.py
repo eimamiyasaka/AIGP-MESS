@@ -133,6 +133,19 @@ class GateRelativePlanner:
         for key, off in (cfg.get("course_hints_via") or {}).items():
             self._via[int(key)] = float(off)
         self.via_taper_m = float(cfg.get("via_taper_m", 4.0))
+        # Per-leg lineup geometry (§13.20): one fixed switch distance cannot
+        # fit both 16 m and 8 m legs — at the §13.19 6.5 m switch the 8.2 m
+        # g2 leg entered crossing mode 1.7 m after the previous gate,
+        # mid-turn, and slid past the aperture (runs 51-60). Where course
+        # memory knows the leg, the switch shrinks to leg_frac × leg length
+        # (floored — shorter than ~3.5 m leaves no lineup at all) and the
+        # approach offset tracks just inside it; the config values remain
+        # the long-leg (and hint-less) geometry.
+        self._hint_leg_len: dict[int, float] = {}
+        for key, leg in (cfg.get("course_hints_legs") or {}).items():
+            self._hint_leg_len[int(key)] = math.hypot(float(leg[0]), float(leg[1]))
+        self.switch_leg_frac = float(cfg.get("switch_leg_frac", 0.45))
+        self.switch_min_m = float(cfg.get("switch_min_m", 3.5))
         # The return leg aims BEYOND the approach point and only hands back to
         # pursuit once past the switch distance — otherwise the re-approach
         # starts inside the blind-zone regime, aims straight at the through
@@ -279,6 +292,18 @@ class GateRelativePlanner:
         return Setpoint(position=target, yaw=self._origin_yaw,
                         max_speed=self.takeoff_speed)
 
+    def _geom(self, gate_index: int | None) -> tuple[float, float]:
+        """(approach_offset, switch_distance) for this gate — per-leg from
+        course memory when the leg is known (constructor comment), the
+        config values otherwise."""
+        approach, switch = self.approach_offset_m, self.switch_distance_m
+        if gate_index is not None:
+            leg = self._hint_leg_len.get(gate_index)
+            if leg:
+                switch = min(switch, max(self.switch_leg_frac * leg, self.switch_min_m))
+                approach = min(approach, switch - 0.5)
+        return approach, switch
+
     def _pursue(self, est: StateEstimate, now: float) -> Setpoint:
         if est.gate_position is None or est.gate_normal is None:
             # Anchor gap: through-gate handover or lost acquisition.
@@ -291,6 +316,7 @@ class GateRelativePlanner:
 
         g, n, p = est.gate_position, est.gate_normal, est.position
         d = sum((pi - gi) * ni for pi, gi, ni in zip(p, g, n, strict=True))
+        approach_off, switch_dist = self._geom(est.gate_index)
 
         # Blind pursuit is abandoned only OUTSIDE the switch distance. Inside
         # it the fix gap IS the through-gate blind zone (the camera up-tilt
@@ -299,7 +325,7 @@ class GateRelativePlanner:
         # frame: measured gate clip -> tumble -> 6 kg*m/s strike
         # (sim_findings2 §13). The miss logic below covers the overshoot case.
         if (est.fix_age_s is not None and est.fix_age_s > self.fix_timeout_s
-                and d < -self.switch_distance_m):
+                and d < -switch_dist):
             self._enter_search(est, now)
             return self._search(est, now)
 
@@ -323,8 +349,8 @@ class GateRelativePlanner:
             self._crossed_at = None
 
         scale = self.retry_speed_factor ** self._retries
-        if d < -self.switch_distance_m:
-            aim = tuple(gi - self.approach_offset_m * ni
+        if d < -switch_dist:
+            aim = tuple(gi - approach_off * ni
                         for gi, ni in zip(g, n, strict=True))
             # Approach BELOW the gate line (constructor comment): larger NED z
             # is lower; never below floor_margin_m above pad level.
@@ -334,7 +360,7 @@ class GateRelativePlanner:
             if via:
                 # Mid-leg avoidance (constructor comment): full offset far
                 # out, tapering to zero at the switch distance.
-                w = min(1.0, (-d - self.switch_distance_m) / self.via_taper_m)
+                w = min(1.0, (-d - switch_dist) / self.via_taper_m)
                 aim = (aim[0] - via * n[1] * w, aim[1] + via * n[0] * w, aim[2])
             speed = self._health_speed(est, max(self.min_speed,
                                                self.cruise_speed * scale))
@@ -397,13 +423,14 @@ class GateRelativePlanner:
             return self._search(est, now)
         g, n, p = est.gate_position, est.gate_normal, est.position
         d = sum((pi - gi) * ni for pi, gi, ni in zip(p, g, n, strict=True))
-        if d < -self.switch_distance_m:
+        approach_off, switch_dist = self._geom(est.gate_index)
+        if d < -switch_dist:
             # Back past the switch distance: re-approach in the approach-aim
             # regime (slower — the retry scale in _pursue is keyed on
             # _retries), never straight at the through point.
             self._enter(PURSUE, now)
             return self._pursue(est, now)
-        aim = tuple(gi - (self.approach_offset_m + self.return_extra_m) * ni
+        aim = tuple(gi - (approach_off + self.return_extra_m) * ni
                     for gi, ni in zip(g, n, strict=True))
         # Position mode at reduced speed: braking + turning back is exactly
         # the hover/recovery case the outer loop is kept for. Yaw faces the

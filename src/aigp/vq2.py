@@ -90,6 +90,7 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
         legs, vias = load_course_hints(Path(hints_file))
         estimation["course_hints_legs"] = legs
         planning["course_hints_via"] = vias
+        planning["course_hints_legs"] = legs  # per-leg lineup geometry (§13.20)
         log.info("course hints: %d legs, %d via offsets from %s",
                  len(legs), len(vias), hints_file)
 
