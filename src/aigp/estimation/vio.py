@@ -213,6 +213,18 @@ class VisualInertialEstimator:
         self.cluster_tol_frac = float(p.get("vio_anchor_cluster_tol_frac", 0.08))
         self.cluster_expiry_s = float(p.get("vio_cluster_expiry_s", 8.0))
         self.cluster_max = int(p.get("vio_cluster_max", 8))
+        # Count-credibility floor at promotion (sim_findings2 §13.16):
+        # nearest-beyond-plane deterministically promoted a ~7-sighting decoy
+        # over the 50-97-sighting real gate 3 at the g2->3 handover (runs
+        # 18/19) because the decoy was marginally nearer. A candidate
+        # competing at promotion must carry at least this fraction of the
+        # best-supported candidate's count (always at least
+        # anchor_min_frames). Calibrated on the measured fields: drops
+        # 7-vs-97 and 7-vs-50 (ratio 0.14), KEEPS 14-vs-62 (run 11's real
+        # gate 2, ratio 0.23) and run-9's gate-6 field 23/25/42. Applied
+        # BEFORE the beyond-plane preference so the global max still vetoes a
+        # thin decoy when the real cluster's plane side is misjudged.
+        self.anchor_count_frac = float(p.get("vio_anchor_count_frac", 0.2))
         # Anchor-candidate vetoes (measured against the AI-GP "E" signage
         # decoy, sim_findings2 §13). Height: gate centres sit 0.65-1.7 m above
         # the pad-level floor live (fake_sim up to 2.4), the decoy at ~3.5 m —
@@ -262,6 +274,22 @@ class VisualInertialEstimator:
         # candidate takes over. Window must outlive a handover yaw slew
         # (~1 s) and the flagship's 1.5 s injected blackout.
         self.anchor_probation_s = float(p.get("vio_anchor_probation_s", 2.0))
+        # Absolute probation cap (sim_findings2 §13.16): the vision-live
+        # clock above has a measured dead spot — a phantom pursuit can be
+        # detector-BLIND (0 raw detections for 20+ s, runs 18/19), freezing
+        # the clock and holding the phantom forever. Estimator-time since
+        # promotion bounds it regardless. Real anchors confirm within
+        # ~0.04 s of vision (run 9) and the through-gate blackout is ~1.5 s
+        # at 3 m/s, so 4 s only ever catches promotions that vision either
+        # contradicted or never saw again. Also the backstop for decoys the
+        # count floor cannot separate (run 13: decoy n=5 vs real n=21,
+        # ratio 0.24 — inside the floor's keep zone). Upper bound: the cap
+        # must fire while the REAL cluster is still promotable — clusters
+        # expire 8 s after their last sighting and the real gate was last
+        # fed up to ~4.5 s BEFORE the phantom promotion in every measured
+        # field (run 13: 4.0 s), so 4.0 lost the race by 0.05 s (measured,
+        # replay round 2) and 3.5 wins it with margin.
+        self.anchor_probation_max_s = float(p.get("vio_anchor_probation_max_s", 3.5))
         self.imu_stale_s = float(p.get("vio_imu_stale_s", 0.5))
         # Real capture->correction latency is transport + detector + queue: a
         # loaded machine measurably pushes it past 150 ms, and every
@@ -430,6 +458,11 @@ class VisualInertialEstimator:
                 None if self._fix_t_us is None else max(0.0, (self._t_us - self._fix_t_us) / 1e6)
             ),
             position_sigma_m=self._sig_p,
+            detection_age_s=(
+                None
+                if self._det_seen_t_us is None
+                else max(0.0, (self._t_us - self._det_seen_t_us) / 1e6)
+            ),
             gate_index=anchor.index if anchor else None,
             gate_position=tuple(anchor.pos) if anchor else None,
             gate_normal=((math.cos(anchor.yaw), math.sin(anchor.yaw), 0.0) if anchor else None),
@@ -642,6 +675,18 @@ class VisualInertialEstimator:
             return False
         return all(math.dist(mean, r) > self.retired_radius_m for r in self._retired)
 
+    def _count_floor(self, cands: list[_Cluster]) -> list[_Cluster]:
+        """Drop candidates not credible against the best-supported one
+        (vio_anchor_count_frac). The max-count cluster always survives its
+        own floor, so this never empties the field."""
+        if len(cands) < 2:
+            return cands
+        floor = max(
+            float(self.anchor_min_frames),
+            self.anchor_count_frac * max(c.count for c in cands),
+        )
+        return [c for c in cands if c.count >= floor]
+
     def _try_anchor(self) -> None:
         self._expire_clusters()
         ready = [
@@ -649,6 +694,7 @@ class VisualInertialEstimator:
             for c in self._clusters
             if c.count >= self.anchor_min_frames and self._anchor_candidate_ok(c.mean())
         ]
+        ready = self._count_floor(ready)
         if not ready:
             return
         if self._prev_plane is not None:
@@ -705,15 +751,21 @@ class VisualInertialEstimator:
 
     def _probation_check(self) -> None:
         """Retire a promoted anchor that no accepted fix has confirmed within
-        anchor_probation_s of VISION-LIVE time (accumulated in update()).
-        Retiring (not just dropping) stops the phantom's sightings from
-        rebuilding and re-promoting the same cluster."""
+        anchor_probation_s of VISION-LIVE time (accumulated in update()), or
+        within anchor_probation_max_s of estimator time regardless — the
+        vision-live clock freezes during a detector-blind phantom pursuit
+        (the §13.13/§13.16 dead spot). Retiring (not just dropping) stops the
+        phantom's sightings from rebuilding and re-promoting the same
+        cluster."""
         if self._anchor is None or self._anchor_t_us is None:
             return
         if self._fix_t_us is not None and self._fix_t_us >= self._anchor_t_us:
             self._probation_live_s = 0.0
             return  # confirmed
-        if self._probation_live_s <= self.anchor_probation_s:
+        if self._probation_live_s <= self.anchor_probation_s and (
+            self._t_us is None
+            or (self._t_us - self._anchor_t_us) / 1e6 <= self.anchor_probation_max_s
+        ):
             return
         self._retired.append(tuple(self._anchor.pos))
         if len(self._retired) > 16:
@@ -768,6 +820,7 @@ class VisualInertialEstimator:
             return
         fresh_us = int(self.reanchor_s * 1e6)
         admissible = [c for c in admissible if self._t_us - c.last_t_us <= fresh_us]
+        admissible = self._count_floor(admissible)
         if not admissible:
             return
         cand = admissible

@@ -508,6 +508,200 @@ def test_beyond_plane_preference_survives_count_disadvantage():
     )
 
 
+def test_count_floor_drops_thin_nearer_cluster_at_handover():
+    """§13.16 (runs 18/19): a ~7-sighting decoy marginally nearer than the
+    50-97-sighting real gate won nearest-beyond-plane at the g2->3 handover.
+    A thin cluster must not out-promote a heavily-supported one just by
+    being nearer."""
+    thin_c = (14.5, -4.5, -1.0)                   # nearer to the drone at origin
+    heavy_c = (17.0, 5.0, -1.0)                   # farther, 8x the support
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor gate0, plane at x=10
+
+    thin_left = [4]
+
+    def both(fid, t_us):
+        dets = _sighting(heavy_c, conf=0.5)(fid, t_us)
+        if thin_left[0] > 0:
+            thin_left[0] -= 1
+            dets += _sighting(thin_c, conf=0.5)(fid, t_us)
+        return dets
+
+    f.run(1.0, detect=both)                       # heavy ~33 sightings, thin 4
+    est = f.run(0.1, gate_index=1)                # handover -> promotion
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, heavy_c) < 1.0, (
+        f"thin nearer cluster out-promoted the real gate: {est.gate_position}"
+    )
+
+
+def test_count_floor_keeps_comparable_counts_nearest_wins():
+    """The floor must not degenerate into max-count promotion (§13.10 measured
+    that failing): with comparable support the NEAREST candidate still wins."""
+    near_c = (14.5, -4.5, -1.0)
+    far_c = (17.0, 5.0, -1.0)
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())
+
+    near_left = [6]
+
+    def both(fid, t_us):
+        dets = _sighting(far_c, conf=0.5)(fid, t_us)
+        if near_left[0] > 0:
+            near_left[0] -= 1
+            dets += _sighting(near_c, conf=0.5)(fid, t_us)
+        return dets
+
+    f.run(0.6, detect=both)                       # far ~20 sightings, near 6
+    est = f.run(0.1, gate_index=1)
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, near_c) < 1.0, (
+        f"comparable-count nearer candidate lost to counts: {est.gate_position}"
+    )
+
+
+def test_count_floor_in_desperate_reanchor():
+    """§13.15 shape: >8 s fix starvation with fresh clusters — the desperate
+    tier must apply the same credibility floor, not grab a thin nearer blob."""
+    thin_c = (18.0, -8.0, -1.0)                   # nearer to the drone at origin
+    heavy_c = (25.0, 6.0, -1.0)
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # confirmed gate0 anchor
+
+    thin_every = [0]
+
+    def both(fid, t_us):
+        dets = _sighting(heavy_c, conf=0.5)(fid, t_us)
+        thin_every[0] += 1
+        if thin_every[0] % 8 == 0:                # thin stays fresh but sparse
+            dets += _sighting(thin_c, conf=0.5)(fid, t_us)
+        return dets
+
+    est = f.run(9.0, detect=both)                 # starve fixes past 8 s
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, heavy_c) < 1.5, (
+        f"desperate re-anchor took the thin nearer cluster: {est.gate_position}"
+    )
+
+
+# ---- anchor probation (§13.12 vision-live clock + §13.16 absolute cap) ----------
+
+
+def _promote_run13_shape(f):
+    """Anchor gate0, then build the run-13 field: a phantom cluster that is
+    NEARER and passes the count floor (ratio ~0.3), plus the heavily-supported
+    real gate. Handover promotes the phantom (nearest wins). Returns
+    (phantom_c, real_c).
+
+    The phantom-real separation (13.3 m) deliberately exceeds the normal
+    re-anchor tier's 10 m cap, matching the measured fields (18/19: 11-13 m,
+    run 13: 14.4 m) — inside 10 m the sigma-gated tier swaps anchors on its
+    own and probation never gets to act."""
+    phantom_c = (14.5, -4.5, -1.0)
+    real_c = (19.0, 8.0, -1.0)
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())
+
+    phantom_left = [6]
+
+    def both(fid, t_us):
+        dets = _sighting(real_c, conf=0.5)(fid, t_us)
+        if phantom_left[0] > 0:
+            phantom_left[0] -= 1
+            dets += _sighting(phantom_c, conf=0.5)(fid, t_us)
+        return dets
+
+    f.run(0.6, detect=both)                       # real ~20, phantom 6
+    est = f.run(0.05, gate_index=1)
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, phantom_c) < 1.0, (
+        f"setup: phantom should win nearest at promotion: {est.gate_position}"
+    )
+    return phantom_c, real_c
+
+
+def test_probation_absolute_cap_retires_blind_phantom():
+    """§13.16 (runs 18/19): a phantom pursuit can be detector-BLIND, freezing
+    the vision-live probation clock forever. The absolute cap must retire the
+    unconfirmed anchor anyway and re-promote the surviving real cluster —
+    and the retired phantom position must stay backstopped."""
+    f = _Feeder()
+    phantom_c, real_c = _promote_run13_shape(f)
+
+    est = f.run(4.5, gate_index=1)                # fully blind: no detections
+    assert est.gate_position is not None, "cap retired but nothing re-promoted"
+    assert math.dist(est.gate_position, real_c) < 1.5, (
+        f"blind phantom not replaced by the real cluster: {est.gate_position}"
+    )
+    # The phantom's sightings return: the backstop must refuse to re-anchor it.
+    est = f.run(1.0, gate_index=1, detect=_sighting(phantom_c, conf=0.5))
+    assert math.dist(est.gate_position, real_c) < 1.5, (
+        f"retired phantom re-anchored: {est.gate_position}"
+    )
+
+
+def test_probation_absolute_cap_spares_blackout_then_confirmed_anchor():
+    """A real promotion whose fixes arrive after a through-gate-length
+    blackout must survive the absolute cap (guards the flagship's 1.5 s
+    injected dropout spanning a handover)."""
+    real_c = (17.0, 5.0, -1.0)
+    real_n = (1.0, 0.0, 0.0)
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())
+    f.run(0.6, detect=_sighting(real_c, conf=0.5))
+    est = f.run(0.05, gate_index=1)               # handover -> promote real_c
+    assert math.dist(est.gate_position, real_c) < 1.0
+    f.run(1.5, gate_index=1)                      # blackout
+    est = f.run(3.5, gate_index=1, detect=_sighting(real_c, real_n, conf=0.7))
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, real_c) < 1.0, (
+        f"confirmed anchor lost past the absolute cap: {est.gate_position}"
+    )
+    assert est.fix_age_s is not None and est.fix_age_s < 0.2
+
+
+def test_probation_vision_live_path_unchanged():
+    """Detections flowing but landing unassociated: the vision-live clock
+    ticks and must retire the phantom at ~anchor_probation_s (2 s), well
+    before the 4 s absolute cap."""
+    f = _Feeder()
+    phantom_c, real_c = _promote_run13_shape(f)
+
+    # Keep sighting the REAL gate: unassociated with the phantom anchor
+    # (>6 m away), so no fixes confirm it, but vision stays live.
+    est = f.run(3.0, gate_index=1, detect=_sighting(real_c, conf=0.5))
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, real_c) < 1.5, (
+        f"vision-live probation failed to swap phantom for real: {est.gate_position}"
+    )
+    assert est.fix_age_s is not None and est.fix_age_s < 0.5, (
+        "fixes should flow once the real cluster is anchored"
+    )
+
+
+def test_detection_age_tracks_raw_detector_activity():
+    """detection_age_s (§13.16) ages the last RAW detection — accepted or
+    rejected alike — and diverges from fix_age_s exactly when sightings flow
+    but land unassociated (the discriminator the blind-search exit needs)."""
+    f = _Feeder()
+    est = f.run(1.5)
+    assert est.detection_age_s is None, "no detection ever -> None"
+    est = f.run(1.0, detect=_gate0_detect())      # anchored, fixes flowing
+    assert est.detection_age_s is not None and est.detection_age_s < 0.1
+    # Sightings of a far unassociated blob: rejected (fix_age grows) but SEEN
+    # (detection_age stays fresh).
+    est = f.run(1.0, detect=_sighting((30.0, 15.0, -1.0), conf=0.5))
+    assert est.detection_age_s < 0.1
+    assert est.fix_age_s > 0.5, "far sightings should not have been accepted"
+    # Full blindness: both ages grow together.
+    est = f.run(1.0)
+    assert est.detection_age_s > 0.9
+
+
 # ---- look-through handover ------------------------------------------------------
 
 GATE1_C = (20.0, 5.0, 0.0)

@@ -48,12 +48,13 @@ class StubController:
 
 
 def _est(*, stale=False, anchor=True, pos=(0.0, 0.0, 0.0),
-         gyro=(0.0, 0.0, 0.0)) -> StateEstimate:
+         gyro=(0.0, 0.0, 0.0), det_age=None) -> StateEstimate:
     return StateEstimate(
         position=pos, velocity=(0.0, 0.0, 0.0), attitude_rpy=(0.0, 0.0, 0.0),
         angular_velocity=gyro,
         stale=stale, stale_sources=("imu",) if stale else (),
         fix_age_s=0.1 if anchor else None,
+        detection_age_s=det_age,
         gate_index=0 if anchor else None,
         gate_position=GATE if anchor else None,
         gate_normal=(1.0, 0.0, 0.0) if anchor else None,
@@ -334,6 +335,113 @@ def test_recover_budget_resets_on_reacquisition():
     t[0] = 13.0
     assert m.tick(_est(), _vs(sim_ms=15_000))
     assert m.phase == RECOVER
+
+
+# ---- race reset (§13.16) --------------------------------------------------------
+
+
+def test_race_reset_index_rewind_stops_mid_race():
+    """The sim's crash detector re-racks the race (index rewinds): everything
+    the estimator says afterwards is fiction — stop, don't flail (attempt 21
+    flew 20 s of violent estimator fiction before lost_visual fired)."""
+    m, t, planner, _ = _mission()
+    _to_race(m, t, planner)
+    m.tick(_est(), _vs(sim_ms=2000, idx=1, last_ns=6_000_000_000))
+    assert m.gates_passed == 1
+    assert not m.tick(_est(), _vs(sim_ms=5000, idx=0))
+    assert m.stop_reason == "race_reset"
+    assert m.phase == STOPPED
+
+
+def test_race_reset_sim_clock_reboot_stops_before_first_gate():
+    """A reset before gate 0 rewinds the index 0 -> 0 — only the rebooting
+    sim clock betrays it. The clock detector is mandatory, not belt-and-
+    braces."""
+    m, t, planner, _ = _mission()
+    _to_race(m, t, planner)
+    m.tick(_est(), _vs(sim_ms=9000, idx=0))
+    assert not m.tick(_est(), _vs(sim_ms=500, idx=0))
+    assert m.stop_reason == "race_reset"
+
+
+def test_race_reset_during_bringup_relatches_base_index():
+    """The Training on_start reset can race our first (stale, pre-reset)
+    status: a bringup-phase rewind re-latches the pass-counting datum instead
+    of stopping — otherwise a stale-high base index silently swallows every
+    real split."""
+    m, t, planner, _ = _mission()
+    assert m.tick(_est(anchor=False), _vs(sim_ms=9000, idx=5))  # stale status
+    assert m.phase == BRINGUP
+    assert m.tick(_est(), _vs(sim_ms=500, idx=0))               # reset lands
+    assert m.phase == HOLD
+    assert m.gates_passed == 0
+    m.tick(_est(), _vs(sim_ms=1300, idx=0))
+    planner.state = "pursue"
+    m.tick(_est(), _vs(sim_ms=1400, idx=0))
+    assert m.phase == RACE
+    m.tick(_est(), _vs(sim_ms=2000, idx=1, last_ns=6_000_000_000))
+    assert m.gates_passed == 1, "stale-high base index swallowed the split"
+    assert m.summary_fields()["gate_splits"][0]["index"] == 1
+
+
+def test_race_reset_does_not_preempt_finish():
+    """A deceleration clip AFTER the final crossing can re-rack the race
+    during the finish hold; the race_finished stop must survive it."""
+    m, t, planner, _ = _mission(finish_hold_s=1.0)
+    _to_race(m, t, planner)
+    m.tick(_est(), _vs(sim_ms=2000, idx=1, finish_ns=8_000_000_000))
+    assert m.phase == FINISH
+    assert m.tick(_est(), _vs(sim_ms=300, idx=0))   # reset during the hold
+    t[0] = 1.2
+    assert not m.tick(_est(), _vs(sim_ms=400, idx=0))
+    assert m.stop_reason == "race_finished"
+
+
+def test_split_backpatch_never_overwrites_with_negative():
+    """Post-reset statuses carry last_gate_race_time = -1; the lag back-patch
+    must never clobber a recorded split with it (plan3 §8's '-1/-0.0 split
+    times' symptom). A legitimate non-negative lag update still lands."""
+    m, t, planner, _ = _mission()
+    _to_race(m, t, planner)
+    m.tick(_est(), _vs(sim_ms=2000, idx=1, last_ns=6_000_000_000))
+    m.tick(_est(), _vs(sim_ms=2200, idx=1, last_ns=6_100_000_000))  # lag update
+    m.tick(_est(), _vs(sim_ms=2400, idx=1, last_ns=-1))             # bogus
+    split = m.summary_fields()["gate_splits"][0]
+    assert split["last_gate_race_time_ns"] == 6_100_000_000
+
+
+# ---- blind-search early exit (§13.16) -------------------------------------------
+
+
+def test_blind_search_exits_early_lost_visual():
+    """A search in which the detector saw NOTHING (detection age predates
+    search entry, or no detection ever) stops at blind_search_budget_s, not
+    recover_budget_s — blind scans never recovered in any measured run."""
+    m, t, planner, _ = _mission(blind_search_budget_s=3.0, recover_budget_s=20.0)
+    _to_race(m, t, planner)
+    planner.state = "search"
+    m.tick(_est(det_age=None), _vs(sim_ms=2000))
+    t[0] = 2.9
+    assert m.tick(_est(det_age=None), _vs(sim_ms=4900))
+    t[0] = 3.1
+    assert not m.tick(_est(det_age=10.0), _vs(sim_ms=5100))
+    assert m.stop_reason == "lost_visual"
+    assert "blind search" in m.summary_fields()["mission"]["stop_detail"]
+
+
+def test_search_with_detections_keeps_the_full_budget():
+    """One raw detection seen DURING the search (age < search duration)
+    disarms the blind exit — that search might recover (attempt 14 did)."""
+    m, t, planner, _ = _mission(blind_search_budget_s=3.0, recover_budget_s=10.0)
+    _to_race(m, t, planner)
+    planner.state = "search"
+    m.tick(_est(det_age=0.5), _vs(sim_ms=2000))
+    t[0] = 5.0
+    assert m.tick(_est(det_age=4.0), _vs(sim_ms=7000))  # det seen 1 s in
+    t[0] = 10.1
+    assert not m.tick(_est(det_age=9.1), _vs(sim_ms=12_100))
+    assert m.stop_reason == "lost_visual"
+    assert "planner searched" in m.summary_fields()["mission"]["stop_detail"]
 
 
 # ---- terminal ladder ------------------------------------------------------------

@@ -38,6 +38,12 @@ class StateEstimate:
     # vision gap is metres of uncertainty — the Phase 5 planner slows on it.
     fix_age_s: float | None = None
     position_sigma_m: float = 0.0
+    # Raw-detector activity (§13.16): age of the last tick on which ANY
+    # detection arrived — associated, clustered, or rejected alike (None =
+    # never). Distinguishes "camera sees nothing" from "sightings seen but
+    # rejected", which fix_age_s cannot; the mission's blind-search exit
+    # consumes it. Non-vision estimators leave it None.
+    detection_age_s: float | None = None
     # The anchored gate (local frame), when one is held: the Phase 5 planner's
     # target. gate_index is the active_gate_index the anchor serves.
     gate_index: int | None = None

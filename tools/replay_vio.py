@@ -87,6 +87,10 @@ def main() -> int:
                     help="override the bundle's config.toml")
     ap.add_argument("--until-s", type=float, default=None,
                     help="stop this many seconds after the first record")
+    ap.add_argument("--clusters", action="store_true",
+                    help="dump the live cluster field on every anchor/index "
+                         "change (audits promotion decisions: count floor + "
+                         "candidate vetoes, sim_findings2 §13.16)")
     args = ap.parse_args()
 
     cfg = load_config(args.config or args.bundle / "config.toml")
@@ -120,16 +124,44 @@ def main() -> int:
     def rel_s(t_us: int) -> float:
         return (t_us - t_first) / 1e6
 
+    def dump_clusters() -> None:
+        # White-box audit of the promotion inputs (precedent: the
+        # _scale_update tap above). Flags: `veto` = fails the height/backstop
+        # vetoes, `floor` = fails the count-credibility floor against the
+        # current admissible field.
+        admissible = [
+            c for c in vio._clusters
+            if c.count >= vio.anchor_min_frames and vio._anchor_candidate_ok(c.mean())
+        ]
+        floored = vio._count_floor(admissible)
+        for c in sorted(vio._clusters, key=lambda c: -c.count):
+            m = c.mean()
+            flags = []
+            if c not in admissible:
+                flags.append("veto" if c.count >= vio.anchor_min_frames else "thin")
+            elif c not in floored:
+                flags.append("floor")
+            age = (vio._t_us - c.last_t_us) / 1e6 if vio._t_us is not None else 0.0
+            print(f"    clu n={c.count:3d} ({m[0]:6.1f},{m[1]:6.1f},{m[2]:5.1f}) "
+                  f"h={-m[2]:4.1f} age={age:4.1f}s {' '.join(flags)}")
+
     race = RaceStatus()
     pending: list = []
     n_imu = n_frames = n_dets = 0
     last_anchor = None
+    last_idx = None
     last_est = None
     for t_us, _, kind, payload in events:
         if hi is not None and t_us > hi:
             break
         if kind == "race":
             race = payload
+            if args.clusters and race.active_gate_index != last_idx:
+                if last_idx is not None:
+                    print(f"[{rel_s(t_us):7.2f}s] race index {last_idx} -> "
+                          f"{race.active_gate_index}")
+                    dump_clusters()
+                last_idx = race.active_gate_index
         elif kind == "imu":
             accel, gyro = payload
             last_est = vio.update(
@@ -142,6 +174,14 @@ def main() -> int:
                             tuple(round(v, 1) for v in last_est.gate_position)))
             if anchor != last_anchor:
                 print(f"[{rel_s(t_us):7.2f}s] anchor {last_anchor} -> {anchor}")
+                # Only promotion-relevant transitions get a field dump —
+                # per-fix mean drift would flood the audit.
+                if args.clusters and (
+                    (anchor is None) != (last_anchor is None)
+                    or (anchor is not None and last_anchor is not None
+                        and anchor[0] != last_anchor[0])
+                ):
+                    dump_clusters()
                 last_anchor = anchor
         else:
             fid, t_ns, path = payload

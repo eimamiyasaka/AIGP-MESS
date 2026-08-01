@@ -82,6 +82,9 @@ bringup_timeout_s = 60.0  # telemetry + race status + anchored gate deadline
 require_fix_in_bringup = true  # demand a gate anchor before committing (pad sees gate 0)
 launch_timeout_s = 15.0   # proceed to race even if the planner never leaves takeoff
 recover_budget_s = 20.0   # continuous planner search -> stop "lost_visual"
+blind_search_budget_s = 8.0  # search with ZERO raw detections since entry -> stop early
+                             # (detector-blind scans never recovered, sim_findings2
+                             # §13.16); one seen detection restores the full budget
 link_loss_s = 2.0         # sustained estimator staleness -> stop "link_loss"
 finish_hold_s = 2.0       # hover after is_finished before stopping
 dsq_miss_threshold = 2    # misses with ZERO index increments -> "dsq_suspected"
@@ -142,6 +145,14 @@ corner_net_path = "models/corner_net/corner_net.onnx"
 # 8 with count-aware eviction, floor-relative height veto
 # (vio_anchor_height_min/max_m — the "E"-decoy discriminator; confidence is
 # NOT) and the retired-anchor backstop (vio_retired_radius_m).
+# Promotion trust since §13.16 (attempts 18-22 forensics), code defaults:
+# vio_anchor_count_frac = 0.2 (count-credibility floor at promotion — a
+# candidate must carry ≥0.2x the best-supported candidate's sightings;
+# kills the 7-vs-97 g2→3 decoy that nearest-beyond-plane promoted
+# deterministically), vio_anchor_probation_s = 2.0 (vision-live probation,
+# §13.12) + vio_anchor_probation_max_s = 3.5 (absolute estimator-time cap
+# — the vision-live clock freezes during a detector-blind phantom pursuit),
+# vio_reanchor_desperate_s = 8 (§13.15 deadlock breaker).
 gyro_signs = [-1.0, -1.0, -1.0]
 # MEASURED live-only delta (sim_findings2 §13.8-§13.9, 2026-07-31): the
 # height-ceiling doctrine is DEAD on the live course. First (runs 7/8) the

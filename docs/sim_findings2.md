@@ -999,6 +999,145 @@ regression, the same stochastic failure class sampling.
   inner/outer reconciliation §13.8) or promotion deferral until a
   candidate wins N cross-checked fixes. NOT attempted tonight.
 
+### 13.16 Attempts 18–22 forensics → count floor, absolute probation cap, race-reset stop, blind-search exit (2026-07-31 night, analysed 2026-08-01)
+
+Five Training runs at 3 m/s (`real3391.toml`, FIRST flights of the 60-epoch
+net + the §13.15 desperate tier): **3 / 3 / 1 / 1 / 2 gates, all
+`lost_visual`, zero successful recoveries, nobody past gate 2.** Bundles:
+18 `20260731T210701Z`, 19 `…210807Z`, 20 `…211028Z`, 21 `…211148Z`,
+22 `…211249Z` (+ frames_attempt18–22; `…211334Z`/frames_attempt23 exists but
+did NOT run as intended — discarded, not evidence).
+
+- **The g2→3 decoy promotion is DETERMINISTIC, and counts carry the
+  signal.** Both runs that reached gate 2 promoted a ~7-sighting decoy at
+  (44–46, 16, −3.3) — the §13.11/§13.13 left-bearing family — over the READY
+  real gate 3 cluster (a ~66° right turn away): 7 vs **97** sightings in 18
+  (decoy nearer 11.1 vs 11.4 m — a 30 cm margin), 7 vs **50** in 19 (9.9 vs
+  12.8 m). §13.14's "phantom eliminated by the finished net" was the §13.8
+  replay-authority trap: the net cleaned the field (the real cluster is huge
+  and unambiguous) but nearest-beyond-plane still picks the decoy every
+  time. Every future run reaching gate 2 dies here until the rule changes —
+  this was a wall, not a lottery.
+- **Probation's dead spot reproduced live (§13.13 measured again):** the
+  phantom pursuit is detector-BLIND — 0 raw detections for 20+ s (attempt
+  18: 0 detections in ~690 frames from 19.4 s to the end; frames show dark
+  hangar, gates only edge-on at frame margins) — so the vision-live clock
+  never ticks and the phantom holds forever. The desperate tier correctly
+  refuses to fire (freshness guard, no live clusters) — the deadlock it
+  breaks is a different one.
+- **Blind searches: 0/5 recovered, and the tail is where the strikes
+  live.** Every search scan produced ZERO raw detections start-to-finish
+  (oblique/distant views — the known detector blind class). Meanwhile the
+  σ-pegged "hold" is fiction: the drone physically drifts (18: 10.9 kg·m/s
+  strike at 22.5 s of search; 22: 2 748 threat-1 ground scrapes). Attempt
+  14's recovery is the outlier, not the norm.
+- **Anchor error at the plane is the clip mechanism (runs 20/22):** 20's g1
+  anchor was the under-ranged short fragment ((25.4, 8.8) vs the real 64x
+  cluster at (28, 9, −3.6) — nearest promotion structurally PREFERS
+  fragments, §13.11) → right-bar clip 3.23; 22's g2 anchor promoted ~1.4 m
+  LOW ((32.8, 12, −2.0) vs the real 59x at (31, 10, −3.6) — the §13.15
+  floor-reflection signature, new instance at g1→2) → bottom clip 3.87.
+  Both approaches went fix-dry from ~8 m out (only 60–130 m garbage
+  detections in the through-gate window), so the error never corrected.
+- **Attempt 21 = the launch landmine + post-reset flail:** threat-2 clip at
+  est x≈2.6 on the LAUNCH leg (§13.5 pad-slide, first live sighting at
+  3 m/s), offset g1 anchor, clip, tumble → the sim's race reset (idx 1→0,
+  `sim_boot_time_ms` rebooting) → 20 s of violent estimator-fiction flight
+  (commanded chases at fictional 250 m/s, strikes up to 23 kg·m/s) before
+  the `lost_visual` timer ended it. The mission had no reset handling.
+- Minor new artifact: bursts of 60–130 m pseudo-detections ("inner" at
+  60–90 m, "outer" at 110–130 m) in through-gate and scan windows. The 45 m
+  cap filters them from anchoring, but they feed junk clusters near the cap
+  boundary during scans and they disarm any detection-based blind test while
+  present. Deferred: a side_px/conf floor on `_feed_cluster` if it bites.
+
+**Changes (all offline-validated per plan3 rule 8 before any flight):**
+
+1. **Count-credibility floor** (`vio.py _try_anchor` + the desperate tier;
+   `vio_anchor_count_frac` = 0.2, code default): among ready+admissible
+   candidates, drop any with count < max(anchor_min_frames, 0.2 × max
+   count) BEFORE the beyond-plane preference; nearest still wins among
+   survivors. Calibration: kills 7-vs-97 (18) and 7-vs-50 (19, ratio 0.14);
+   keeps run-11's real gate 2 (14-vs-62, ratio 0.23) and run-9's gate-6
+   field (23/25/42). **The boundary is real: run 13's decoy (5-vs-21,
+   ratio 0.24) sits INSIDE the keep zone** — no fraction separates 0.23
+   from 0.24; that case belongs to the next layer.
+2. **Absolute probation cap** (`vio_anchor_probation_max_s` = 3.5,
+   estimator-time): an unconfirmed promotion retires after 3.5 s regardless
+   of the vision-live clock. 4.0 measurably LOST the race with the 8 s
+   cluster expiry in the run-13 replay (the real cluster was last fed 4.0 s
+   before the promotion; retire at +4.0 found an empty field by 0.05 s) —
+   3.5 wins it with margin while keeping 2.3× the 1.5 s through-gate
+   blackout. Retire (not drop) kept: replay rounds 1 vs 2 are
+   timeline-identical on 9/11/14/15/18/19, i.e. no real anchor ever trips
+   the cap (the drop-without-retire fallback stays documented in the knob
+   comment if a live trace ever shows backstop poisoning). Re-anchors stay
+   probation-exempt (§13.12).
+3. **`race_reset` terminal stop** (`vq2.py`): index rewind OR
+   >1 s backwards `sim_boot_time_ms` jump (BOTH detectors needed — a reset
+   before gate 1 rewinds 0→0 and only the clock betrays it) stops the run
+   in LAUNCH/RACE/RECOVER; in BRINGUP/HOLD it re-latches the pass-counting
+   datum instead (the Training on_start reset racing a stale first status —
+   also fixes a latent stale-high `_base_index` bug that silently swallowed
+   every real split); FINISH is exempt (a post-finish clip re-rack must not
+   overwrite `race_finished`). The split lag back-patch now ignores
+   negative stamps (the "−1/−0.0 split times" symptom).
+4. **Blind-search early exit** (`blind_search_budget_s` = 8.0 in
+   `[mission]`, both tomls): a search whose DETECTOR saw nothing since
+   entry stops at 8 s instead of 20 (`lost_visual`, detail "blind search").
+   Plumbing: new `StateEstimate.detection_age_s` — age of the last RAW
+   detection, accepted/clustered/rejected alike, from the existing
+   `_det_seen_t_us` — the "camera sees nothing" vs "sightings rejected"
+   discriminator `fix_age_s` cannot provide. One detection seen during the
+   search disarms the exit for that search (its age stays below the search
+   duration forever) — attempt-14-style recoveries keep the full 20 s.
+
+**Validation (replay matrix + units, 2026-08-01):** replays with the new
+`tools/replay_vio.py --clusters` audit dump (per-promotion cluster field
+with count/height/age + veto/floor flags). Round 1 (P1): 18 and 19 promote
+the REAL gate 3 ((44.4, 4.6, −1.2) n=99 / (44.7, 3.6, −1.8) n=50), decoy
+flagged `floor`; 11 promotes the real gate 1 at g0→1 (n=64 over the n=9
+short fragment — better than the flown behaviour) AND the real gate 2 at
+g1→2; 9 (with `--config real3391.toml` — the bundle's own config predates
+the §13.9 ceiling raise) all six handovers incl. gate 6 at h≈7.8; 14 all
+seven handovers incl. the real g3; 15 handovers clean + desperate tier
+still fires (51.5 s, onto a floored fresh cluster ~14.5 m out). Round 2
+(P2): rounds diff-identical on 9/11/14/15/18/19; 13's decoy retires at
++3.5 s and the REAL gate 3 (45.2, 2.0, −0.7) n=21 re-promotes (the
+subsequent probation retire of THAT anchor is the doomed bundle's camera
+never re-seeing gate 3 — a live flight turns toward it). Units: 8 new
+estimator tests (count floor ×3, probation ×3 — first probation coverage —
+detection_age, plus the blind-phantom/backstop composition) + 7 new mission
+tests (race_reset ×4, split guard, blind exit ×2); full mission+estimator
+suites 77/77. NOTE for future probation tests: the phantom↔real separation
+must exceed the 10 m normal re-anchor cap or the sigma-gated tier swaps
+anchors before probation acts (all measured live fields are 11–14 m).
+Closed-loop: `test_vio_full_course` GREEN (75 s); **`test_vq2_end_to_end`
+7/7 GREEN — including the main race that was failing 1/3 pre-change (the
+§13.15 NO-cluster idx-3 variant)**; the flagship
+`test_planner_full_course` still RED but measurably FURTHER (5/8 gates
+with the injected idx-4 miss recovered, dies in an idx-5 search, vs the
+§13.15 baseline of 0/4 dying at the idx-3 handover) — pre-existing family,
+loaded machine, does not block per the §13.15 owner adjudication; canary
+16/17 with the one failure the documented load flake (passes standalone).
+Full suite: 210/211 in 10:39 — the one failure (e2e main race) is the load
+flake in its purest form (the race FINISHED 8/8 in the log at a
+load-crippled 171 s race time; standalone it passes in 73 s wall). Net
+suite state vs pre-change: e2e main race FIXED, flagship unchanged-red,
+everything else green. Lint clean; blanket `ruff format` deliberately NOT
+run (32 files incl. untouched ones would reformat — the tree is not
+format-clean at HEAD and a format sweep would bury this change-set).
+
+**What this buys, honestly:** the deterministic g2→3 wall is down offline;
+phantom promotions that survive the floor cost ≤3.5 s instead of a DNF
+*provided the alternative cluster is still alive*; a crash now costs ~0 s
+of post-reset flail instead of 20; a hopeless search costs 8 s instead of
+20 + a strike. What it does NOT fix: the detector's oblique/distant
+blindness (searches still mostly fail — they just fail fast), the
+final-approach fix drought behind the run-20/22 clips (measure per plan3
+Phase B item 3 before touching aim knobs), and the launch slide (§13.5,
+bit again in 21).
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

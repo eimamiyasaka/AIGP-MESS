@@ -1,9 +1,10 @@
 # Plan 3 — the VQ2 speed campaign (top-10 = sub-35 s)
 
 Handoff script for the working context. Read `CLAUDE.md` first; this document
-assumes it. Ground truth lives in `docs/sim_findings2.md` — **§13.7–§13.12
-are the 2026-07-31 campaign day and supersede several older doctrines**.
-Everything here follows the house rule: **measure, never infer**.
+assumes it. Ground truth lives in `docs/sim_findings2.md` — **§13.7–§13.16
+are the 2026-07-31 campaign day (+ the attempt 18–22 forensics) and
+supersede several older doctrines**. Everything here follows the house rule:
+**measure, never infer**.
 
 ## 0. The bar, the deadline, and what they imply
 
@@ -54,16 +55,15 @@ latency budget 33 ms (currently ~11–19 ms hybrid).
    validate ANY estimator/perception change offline against the failure
    bundles (runs 9/11/13 replays + the closed-loop suite) BEFORE flying it.
 
-## 2. Current state (2026-07-31 end of day, branch `vq2`)
+## 2. Current state (2026-08-01 overnight, branch `vq2`)
 
-**Uncommitted work** (if the tree is clean, this was committed since):
-corner net (`tools/build_corner_dataset.py`, `tools/train_corner_net.py`,
-`models/corner_net/`, `runs/corner_ds/`, GateDetector `refine="net"` hybrid
-+ eager ONNX init), estimator nearest-beyond-plane promotion + anchor
-probation (`vio.py`), `config/real3391.toml` (ceiling 12, net on),
-`pyproject.toml`/`uv.lock` (onnxruntime main; torch/onnxscript in `ml`
-group), docs §13.7–§13.12. Suggested message:
-`feat: corner-net perception (hybrid dispatch) + anchor probation (13.11-13.12)`.
+**Uncommitted work** (if the tree is clean, this was committed since): the
+§13.16 change-set — count-credibility floor + absolute probation cap
+(`vio.py`), `race_reset` stop + blind-search exit + split-backpatch guard
+(`mission/vq2.py`), `StateEstimate.detection_age_s`, `replay_vio.py
+--clusters` audit dump, `blind_search_budget_s` in both tomls, 15 new unit
+tests, docs §13.16. Suggested message:
+`fix: promotion count floor + probation cap + race-reset/blind-search stops (13.16)`.
 
 The stack that flew attempt 14 (7 gates): `run_vq2` + `real3391.toml` →
 corner-net hybrid perception (net only < 40 px apparent side, classical
@@ -88,8 +88,8 @@ Known weaknesses, ranked by expected cost to lap time:
 
 | # | Weakness | Evidence | When it bites |
 |---|---|---|---|
-| 1 | **Handover promotion on thin/smeared cluster fields (THE open class, §13.15)** — phantom (g2→3 ×3: runs 13/14/16) and offset/floor-level anchors (g4→5: run 15, suspected floor REFLECTIONS); both variants reproduce in fake_sim (flagship 0/4, e2e main fails). Policy patches saturated (§13.11) — next lever is the cluster field itself (reflection rejection / far-range geometry) or promotion deferral. | §13.10–§13.15 | every handover; the dominant DNF source at 3 m/s |
-| 2 | Mid-run recovery — the FREEZE half is FIXED (§13.15 desperate re-anchor, offline-validated; live pending); the ~20 s recovery COST stands; launch-slide gate-0 miss (17, §13.5 landmine) and detector-blind searches (17) remain | attempts 14–17 | any miss |
+| 1 | **Handover promotion on thin/smeared cluster fields — now DOUBLE-GATED (§13.16, offline-validated, live pending)**: count floor kills the deterministic g2→3 decoy (7-vs-50/97, runs 18/19); the 3.5 s absolute probation cap catches survivors (run 13's 5-vs-21 sits inside the floor's keep zone). Residual: comparable-count phantoms whose alternative cluster expires before the cap fires; offset/low anchors from suspected floor REFLECTIONS (g4→5 run 15, g1→2 run 22) are NOT addressed — that is the cluster field itself. | §13.10–§13.16 | every handover |
+| 2 | Mid-run recovery — searches are DETECTOR-BLIND 0/5 live (§13.16): the blind-search exit now caps the loss at 8 s + the `race_reset` stop kills the post-crash flail, but nothing yet makes a search SUCCEED (oblique/distant detector blindness); the run-20/22 clip mechanism (anchor offset + final-approach fix drought from ~8 m) needs the Phase B item-3 measurement; launch-slide gate-0 risk (§13.5) bit again in 21 | attempts 14–22 | any miss |
 | 3 | Launch + gate-0 leg fat | best 5.75 s for 10.7 m (≈1.9 m/s) | every run, ~3–4 s |
 | 4 | Course unknown past gate 7 | attempt 14 died at gate 7 | completion + everything downstream |
 | 5 | Crossing clips at speed | impulse scales with v; sim crash-detector ends tumbling runs | the ladder's upper rungs |
@@ -207,10 +207,28 @@ Raising `command_rate_hz` toward <100 Hz stays last (measure that it helps).
   0.65–8.8 m (§13.9); the ceiling sits at 12 (effectively off) and the
   "E"-decoy is anchorable again in scan scenarios; anchor probation is the
   main phantom guard now (§13.12).
-- Probation counts VISION-LIVE time only and applies to handover/initial
-  promotions ONLY — extending it to re-anchors deadlocked recovery
-  (measured, §13.12). The retired backstop is powerful and dangerous:
-  anything appended to it is un-anchorable within 5 m forever.
+- Probation counts VISION-LIVE time only PLUS a 3.5 s absolute cap
+  (§13.16 — the vision-live clock freezes during a detector-blind phantom
+  pursuit; 4.0 measurably lost the race with the 8 s cluster expiry), and
+  applies to handover/initial promotions ONLY — extending it to re-anchors
+  deadlocked recovery (measured, §13.12). The retired backstop is powerful
+  and dangerous: anything appended to it is un-anchorable within 5 m
+  forever — if a live trace ever shows a REAL gate retired by the absolute
+  cap, switch that path to drop-without-retire (one line, §13.16).
+- Promotion is nearest-beyond-plane WITH a 0.2 count-credibility floor
+  (§13.16) — pure nearest deterministically promoted a 7-sighting decoy
+  over the 97-sighting real gate 3. The floor cannot go higher: run 11's
+  real gate 2 survives at ratio 0.23, run 13's decoy at 0.24.
+- A mid-run race reset (index rewind or sim-clock reboot) is now the
+  terminal stop `race_reset` — the sim declared the crash; don't "fix" the
+  stop (§13.16, attempt 21's 20 s post-reset flail). Post-reset splits are
+  guarded: a `-1` `last_gate_race_time` never overwrites a recorded split.
+- A search whose detector saw NOTHING since entry stops at
+  `blind_search_budget_s` (8 s) — 0/5 blind searches ever recovered
+  (§13.16). One raw detection during the search restores the full 20 s
+  budget, and the 60–130 m garbage detections (§13.16) count as
+  detections — if they measurably disarm the exit, gate `_det_seen_t_us`
+  on conf/range as a separate, findings-documented change.
 - Hybrid dispatch is load-bearing: full-net refinement made big-quad pose
   WORSE (§13.12); the net engages only < `net_max_side_px`.
 - Threat-1 spam = ground scrape, not terminal (§6); threat-2 ~1–3 kg·m/s
@@ -254,3 +272,6 @@ Raising `command_rate_hz` toward <100 Hz stays last (measure that it helps).
 | 2026-07-31 | 3.0/3.0 | 2/? | DNF ×2 | attempts 10+11: gate 3 promoted instead of near off-axis gate 2 (max-count race, §13.10). Fix: nearest-beyond-plane promotion |
 | 2026-07-31 | 3.0/3.0 | 1+3/? | DNF ×2 | attempts 12+13: phantom anchors (§13.11) → owner pivot: speed-first + corner-net ML build |
 | 2026-07-31 | 3.0/3.0 | **7**/? | DNF | attempt 14: FIRST net flight (§13.12); ~20 s miss recovery on gate-3 leg WORKED; crossed the 7.5 m gate 6; died at gate 7; visibly TWITCHY (open §2) |
+| 2026-07-31 | 3.0/3.0 | 5,3,0/? | DNF ×3 | attempts 15–17 (§13.15): g4→5 offset anchor deadlock (15, → desperate tier); g2→3 phantom again (16); launch-slide gate-0 miss (17) |
+| 2026-07-31 | 3.0/3.0 | 3,3/? | DNF ×2 | attempts 18+19 (§13.16): g2→3 promoted the 7-count decoy over the 50–97-count REAL gate 3 — deterministic; blind pursuit, blind 20 s search. Fix: count floor + absolute probation cap |
+| 2026-07-31 | 3.0/3.0 | 1,1,2/? | DNF ×3 | attempts 20–22 (§13.16): anchor-offset clips (short g1 fragment / 1.4 m-low g2) → miss → 0/3 blind searches; 21 add launch-leg clip (§13.5) + 20 s post-reset flail. Fix: race_reset stop + 8 s blind-search exit |

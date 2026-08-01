@@ -30,7 +30,10 @@ vision-only stack's realities (docs/sim_findings2.md §10):
             mission never fights it. It times it instead: continuous search
             beyond ``recover_budget_s`` stops with ``lost_visual`` (the
             estimator's self-healing has budgets — association cap 6 m,
-            re-anchor 10 m — beyond which no amount of waiting helps).
+            re-anchor 10 m — beyond which no amount of waiting helps), and a
+            search whose DETECTOR saw nothing since entry stops earlier at
+            ``blind_search_budget_s`` (§13.16: 0/5 detector-blind scans ever
+            recovered; the spared tail is where drift-strikes happened).
   finish    ``is_finished`` (outside bringup/hold — a finish seen before we
             ever flew is a stale status from a previous session) → hover
             briefly → stop ``race_finished``.
@@ -38,8 +41,11 @@ vision-only stack's realities (docs/sim_findings2.md §10):
 Terminal stop reasons, each distinct: ``race_finished``, ``time_cap`` (sim
 clock from race start), ``link_loss`` (estimate stale — IMU/link death — the
 controller already zero-rates on it, the mission just stops), ``lost_visual``,
-``dsq_suspected``, ``bringup_timeout``, plus the planner's ``abort_reason``
-(``miss_retries_exhausted``) passed through verbatim.
+``dsq_suspected``, ``bringup_timeout``, ``race_reset`` (the sim re-racked the
+race mid-flight — its own crash detector tripped, §13.7; everything the
+estimator says after a crash is fiction by design, so stopping IS the
+recovery), plus the planner's ``abort_reason`` (``miss_retries_exhausted``)
+passed through verbatim.
 
 There is NO explicit DSQ field in the race status. A false start looks like an
 active race whose gate index never advances (measured on fake_sim v3, which
@@ -128,6 +134,12 @@ class VQ2Mission:
         self.require_fix_in_bringup = bool(cfg.get("require_fix_in_bringup", True))
         self.launch_timeout_s = float(cfg.get("launch_timeout_s", 15.0))
         self.recover_budget_s = float(cfg.get("recover_budget_s", 20.0))
+        # Blind-search early exit (§13.16): a search in which the DETECTOR
+        # saw nothing at all never recovered in any measured run (0/5 on
+        # 2026-07-31 night; the remaining budget is where drift-strikes
+        # happen). A search that has seen even one raw detection keeps the
+        # full recover_budget_s (attempt-14-style recoveries).
+        self.blind_search_budget_s = float(cfg.get("blind_search_budget_s", 8.0))
         self.link_loss_s = float(cfg.get("link_loss_s", 2.0))
         self.finish_hold_s = float(cfg.get("finish_hold_s", 2.0))
         self.dsq_miss_threshold = int(cfg.get("dsq_miss_threshold", 2))
@@ -148,6 +160,7 @@ class VQ2Mission:
         self._phase_since: float | None = None
         self._base_index: int | None = None      # first REAL status's index
         self._last_index: int | None = None
+        self._last_sim_ms: int = -1              # race-reset detector (§13.16)
         self._splits: list[dict] = []
         self._finished_seen = False
         self._stale_since: float | None = None
@@ -245,11 +258,38 @@ class VQ2Mission:
         rs = vehicle_state.race_status
         if self._base_index is None and (rs.sim_boot_time_ms > 0
                                          or rs.race_start_boot_time_ms >= 0):
-            # First REAL race status (the default snapshot is all-zero). The
-            # measured index never rewinds (it survives resets), so passes are
-            # counted relative to the first index this run observed.
+            # First REAL race status (the default snapshot is all-zero).
+            # Passes are counted relative to the first index this run
+            # observed; a mid-run rewind is the sim's race reset and is
+            # handled explicitly below (§13.7/§13.16 — the "never rewinds"
+            # doctrine this comment used to state is measured-false).
             self._base_index = self._last_index = rs.active_gate_index
         self._record_splits(rs, now)
+        # Sim race reset (§13.7 crash detector, §13.16): the sim re-racks the
+        # race once the drone stops flying — active_gate_index rewinds AND
+        # sim_boot_time_ms reboots. BOTH detectors are needed: a reset before
+        # the first gate rewinds 0 -> 0 and only the clock betrays it. Mid-
+        # flight it is terminal (attempt 21 flew 20 s of estimator fiction
+        # before lost_visual fired). In bringup/hold a rewind is the Training
+        # on_start reset racing our first (stale) status — re-latch the
+        # pass-counting datum instead of stopping. FINISH is exempt: a
+        # deceleration clip after the last crossing must not overwrite
+        # race_finished.
+        rewound = (self._last_index is not None
+                   and rs.active_gate_index < self._last_index)
+        rebooted = (self._last_sim_ms > 0 and rs.sim_boot_time_ms > 0
+                    and rs.sim_boot_time_ms < self._last_sim_ms - 1000)
+        if rewound or rebooted:
+            if self.phase in (LAUNCH, RACE, RECOVER):
+                return self._stop("race_reset", detail=(
+                    f"index {self._last_index}->{rs.active_gate_index}, "
+                    f"sim_ms {self._last_sim_ms}->{rs.sim_boot_time_ms} "
+                    f"({self.gates_passed} passed)"))
+            if self.phase in (BRINGUP, HOLD):
+                self._base_index = self._last_index = rs.active_gate_index
+                self._splits.clear()
+        if rs.sim_boot_time_ms > 0:
+            self._last_sim_ms = rs.sim_boot_time_ms
         self._finished_seen = self._finished_seen or rs.is_finished
         self._sense_prestart_motion(estimate, vehicle_state, rs)
 
@@ -312,9 +352,9 @@ class VQ2Mission:
         elif self.phase == HOLD:
             self._tick_hold(rs, now)
         elif self.phase == LAUNCH:
-            self._tick_launch(now)
+            self._tick_launch(estimate, now)
         elif self.phase in (RACE, RECOVER):
-            self._tick_race_recover(now)
+            self._tick_race_recover(estimate, now)
         self._trace(estimate, rs, now)
         return self.phase != STOPPED
 
@@ -407,19 +447,19 @@ class VQ2Mission:
                  self.start_margin_ms)
         self._enter(LAUNCH, now)
 
-    def _tick_launch(self, now: float) -> None:
+    def _tick_launch(self, estimate: StateEstimate, now: float) -> None:
         state = getattr(self._planner, "state", RACE)
         if state != "takeoff":
             log.info("launch complete (planner state %r) — racing", state)
             self._enter(RACE, now)
-            self._tick_race_recover(now)
+            self._tick_race_recover(estimate, now)
         elif now - self._phase_since >= self.launch_timeout_s:
             # The planner's takeoff is itself time-capped, so this is a
             # belt-and-braces transition, not a flight-path change.
             log.warning("launch timeout — treating as racing")
             self._enter(RACE, now)
 
-    def _tick_race_recover(self, now: float) -> None:
+    def _tick_race_recover(self, estimate: StateEstimate, now: float) -> None:
         searching = getattr(self._planner, "state", None) == "search"
         if searching:
             if self._search_since is None:  # not `or`: a 0.0 clock is falsy
@@ -427,9 +467,23 @@ class VQ2Mission:
             if self.phase != RECOVER:
                 log.warning("planner searching — recover phase")
                 self._enter(RECOVER, now)
-            if now - self._search_since >= self.recover_budget_s:
+            dur = now - self._search_since
+            # Blind-search early exit (§13.16): detection_age_s greater than
+            # the search duration means the last RAW detection predates
+            # search entry — the scan sees literally nothing, and no such
+            # search has ever recovered. One detection seen t seconds into
+            # the search keeps age = dur - t < dur forever, disarming this
+            # exit for the rest of the search (deliberate: it might recover).
+            age = getattr(estimate, "detection_age_s", None)
+            if dur >= self.blind_search_budget_s and (age is None or age > dur):
                 self._stop("lost_visual", detail=(
-                    f"planner searched {now - self._search_since:.1f} s "
+                    f"blind search: no raw detections in {dur:.1f} s "
+                    f"({getattr(self._planner, 'misses', 0)} misses, "
+                    f"{self.gates_passed} passed)"))
+                return
+            if dur >= self.recover_budget_s:
+                self._stop("lost_visual", detail=(
+                    f"planner searched {dur:.1f} s "
                     f"without re-acquiring "
                     f"({getattr(self._planner, 'misses', 0)} misses, "
                     f"{self.gates_passed} passed)"))
@@ -471,8 +525,11 @@ class VQ2Mission:
             self._last_index = rs.active_gate_index
             log.info("gate split: index -> %d (race time %s ns)",
                      rs.active_gate_index, rs.last_gate_race_time)
-        elif self._splits:
+        elif self._splits and rs.last_gate_race_time >= 0:
             # last_gate_race_time can lag the index bump by a status period.
+            # A legitimate lag update is always a non-negative ns stamp; the
+            # post-race-reset -1 must never overwrite a recorded split
+            # (plan3 §8: "post-reset, summary.json split times are -1").
             last = self._splits[-1]
             if rs.last_gate_race_time != last["last_gate_race_time_ns"]:
                 last["last_gate_race_time_ns"] = rs.last_gate_race_time
