@@ -206,6 +206,14 @@ vio_anchor_height_max_m = 12.0
 cruise_speed = 4.0
 crossing_speed = 4.0
 miss_grace_s = 0.9
+# §13.19: the 4 m/s rung's measured failure mode is gate-frame clips on the
+# short legs (41 g0, 44/45 g1, 43/47 g2) — the turn radius at 4 m/s
+# (v²/a ≈ 4.6 m) EQUALS the old 4.5 m switch distance, so the lineup was
+# still turning at the plane. plan3 §5's prescribed lever: start the
+# crossing lineup earlier. switch must stay > approach_offset (measured
+# deadlock otherwise, §13.2 comment in gate_relative.py).
+approach_offset_m = 6.0
+switch_distance_m = 6.5
 hover_x = 0.0
 hover_y = 0.0
 hover_z = -2.0

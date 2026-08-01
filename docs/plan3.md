@@ -82,8 +82,12 @@ stacked change-sets, both offline-validated:
    Hint replays: 31 promotes the real g7 DIRECTLY, 13's decoy promotion
    gone, 36 all-real handovers; 4 m/s clean path green offline (injected
    miss recovery fails at 4.0 — accepted, owner no-recovery directive).
+3. The **§13.19 rung response** — hints rebuilt over all 27 bundles
+   (g8/g9 re-seeded), jet via 2.5→4.0, and the 4 m/s crossing-clip fix
+   `approach_offset_m` 6 / `switch_distance_m` 6.5 in real3391.toml
+   (plan3 §5's own lever; clean path re-validated in the 4 m/s smoke).
 Suggested message:
-`feat: wrong-gate wall-breaker (13.17) + course memory v1 / fail-fast / 4 m/s rung (13.18)`.
+`feat: wrong-gate wall-breaker (13.17) + course memory v1 / 4 m/s rung + lineup geometry (13.18-19)`.
 
 **Owner rulings (2026-08-01): course memory from OUR OWN attempts is
 ALLOWED** (prior, never blind waypoints) — now implemented as
@@ -304,3 +308,4 @@ Raising `command_rate_hz` toward <100 Hz stays last (measure that it helps).
 | 2026-07-31 | 3.0/3.0 | 1,1,2/? | DNF ×3 | attempts 20–22 (§13.16): anchor-offset clips (short g1 fragment / 1.4 m-low g2) → miss → 0/3 blind searches; 21 add launch-leg clip (§13.5) + 20 s post-reset flail. Fix: race_reset stop + 8 s blind-search exit |
 | 2026-08-01 | 3.0/3.0 | 5,4,4,5,2,1,1,**7**,**8**,4/? | DNF ×10 | attempts 24–33 (§13.17): §13.16 all validated live; NEW BEST 8 gates / 50.45 s (32). Wall: idx-6→7 wrong-gate promotion (31/32); g3→4 aircraft-corridor clips at sub-metre altitude (25/26/33); floor-level idx-5 gate grounded 24; launch clips in 24/29 (§13.5, ~2/10 tax) |
 | 2026-08-01 | 3.0/3.0 | 5,0,**8**,4,3,2,5/? | DNF ×7 | attempts 34–40 (§13.18): §13.17 wall-breaker validated live — 36 crossed the REAL gate 7 and died 0.9 m off gate 8's centre at **48.45 s** (best time); zero wrong-gate tours (misses=0 everywhere). Killers: the PARKED JET on the g3→4 leg (7 runs/2 sessions), blind-zone frame clips (35 g0 / 39 g1 / 36 g8), dead searches. Fix: course memory v1 (legs+vias) + fail-fast 6 s + the 4 m/s rung |
+| 2026-08-01 | **4.0/4.0** | 0,3,2,1,1,4,2,4,4,1/? | DNF ×10 | attempts 41–50 (§13.19): pace transformed (gate-3 11.7–14.1 s vs 15.5+; 42 did 3 gates in 11.74 s) but gate-frame clips on the short legs = the rung's failure mode (turn radius 4.6 m = old switch 4.5). Fix: approach/switch 6/6.5; jet via 2.5→4.0 (48/49 still grazed); 6 s fail-fast worked |

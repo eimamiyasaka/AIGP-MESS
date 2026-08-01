@@ -1399,6 +1399,39 @@ crossing accuracy (36's 0.9 m clip at g8 — speed helps, aim margins not
 yet touched), the course past gate 9 (unknown), and retiring the 20 s
 search entirely if 6 s still proves too generous.
 
+### 13.19 Attempts 41–50: first 4 m/s session — pace confirmed, crossing clips are the rung's failure mode (2026-08-01 afternoon)
+
+Ten runs on the §13.18 set (4 m/s + hints/vias + 6 s fail-fast). Mapping
+41–50 = `122813Z`…`123438Z`. **Gates: 0,3,2,1,1,4,2,4,4,1 — nobody past
+gate idx-3 — but the pace is transformed:** gate-3 splits 11.7–14.1 s (was
+15.5–18.9 at 3 m/s), gate-4 best 16.76 s (was 20.02); run 42 did 3 gates
+in 11.74 s. The 6 s fail-fast worked (every search death cost 6 s, not 20).
+
+- **The rung's measured failure mode is gate-frame clips on the short
+  early legs** — 41 clipped gate 0 (4.04), 44/45 gate 1 (4.13/3.14),
+  43/47 the gate-2 area (3.34/4.36), 42 a 6.56 strike on the g3 leg:
+  exactly plan3 §5's predicted first failure at a rung. Mechanism: turn
+  radius at 4 m/s (v²/a ≈ 4.6 m) EQUALS the old 4.5 m switch distance —
+  the lineup was still mid-turn at the plane. Response (plan3's own
+  prescribed lever, live-only): `approach_offset_m` 4→6,
+  `switch_distance_m` 4.5→6.5.
+- **The 2.5 m jet via under-delivered**: 48/49 still grazed the jet at
+  (49.5,−1.7)/(50.0,0.1) — the offset engages at the handover but path
+  dynamics bend <1.5 m in the 5 m before the jet. Raised to 4.0
+  (hand-edit in course_hints.toml; north side is open floor). Both
+  grazes were survivable but the attitude wobble then cost the gate-4
+  crossing (miss → 6 s search) — at 4 m/s a graze is no longer free.
+- Hints rebuilt over all 27 bundles: legs g1–g3 now n=20/16/14 (medians
+  moved <0.6 m — the datum-stability claim holds); g8/g9 hand-seeds
+  re-added (still never split-confirmed).
+- Offline: the 4 m/s scratchpad smoke with the new geometry flies the
+  clean segment 4-gates-by-30 s, σ ≤0.35, zero clips/misses; the injected
+  3.8 m-fault recovery still dies (unchanged, accepted — recovery path).
+
+Open, ranked: launch/gate-0 quality at 4 m/s (41 again; §13.5 slide —
+NEXT candidate), the g1/g2 short-leg crossings under the new geometry
+(first live test pending), the jet with via 4.0, then gate 8/9.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |
