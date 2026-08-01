@@ -340,6 +340,24 @@ def test_miss_detected_returns_to_approach_side_slower():
     assert _speed(sp) == pytest.approx(3.0 * 0.6)
 
 
+def test_wrong_gate_anchor_swap_refunds_the_retry():
+    """§13.17: the estimator swapping the anchor to a DIFFERENT gate after a
+    miss (blacklist/displacement — the position jumps > wrong_gate_jump_m)
+    means the miss was the anchor's fault, not the flying's: the retry is
+    refunded and pursuit resumes at FULL speed toward the new gate (attempt
+    32's endgame toured wrong gates at 0.8 m/s for 105 s without this)."""
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    _drive_to_miss(t, p)
+    assert p.state == MISS_RETURN and p.misses == 1
+
+    new_gate = (35.0, 12.0, -2.0)
+    sp = p.next_setpoint(_est((21.0, 0.0, -2.0), gate=new_gate), _vs())
+    assert p.state == PURSUE
+    assert _speed(sp) == pytest.approx(3.0), "refunded retry must fly full speed"
+    assert p.misses == 1, "misses stays counted (diagnostics / DSQ logic)"
+
+
 def test_miss_retries_are_bounded_then_reasoned_abort():
     t = [0.0]
     p = _flying(t, _est((12.0, 0.0, -2.0)), miss_retries=2)

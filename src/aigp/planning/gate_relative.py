@@ -115,6 +115,14 @@ class GateRelativePlanner:
         self.miss_retries = int(cfg.get("miss_retries", 3))
         self.retry_speed_factor = float(cfg.get("retry_speed_factor", 0.6))
         self.retry_return_speed = float(cfg.get("retry_return_speed", 1.5))
+        # Wrong-gate miss refund (sim_findings2 §13.17): when the estimator
+        # swaps the anchor to a DIFFERENT gate after a miss (its wrong-gate
+        # blacklist or a displacement — the anchor position jumps), the miss
+        # was the anchor's fault, not the flying's: the retry is refunded so
+        # the new leg flies at full speed with its budget intact. Attempt
+        # 32's endgame burned 105 s touring wrong gates at 0.8 m/s because
+        # every wrong-gate miss decayed the speed like an alignment miss.
+        self.wrong_gate_jump_m = float(cfg.get("wrong_gate_jump_m", 5.0))
         # The return leg aims BEYOND the approach point and only hands back to
         # pursuit once past the switch distance — otherwise the re-approach
         # starts inside the blind-zone regime, aims straight at the through
@@ -168,6 +176,7 @@ class GateRelativePlanner:
         self._race_index: int | None = None
         self._had_anchor = False
         self._crossed_at: float | None = None    # est plane-crossing time (miss timer)
+        self._miss_anchor: Vec3 | None = None    # anchor at the last miss (§13.17)
         self._state_since: float = 0.0
         self._hold_pos: Vec3 | None = None       # search/abort hold point
         self._hold_yaw = 0.0
@@ -199,6 +208,17 @@ class GateRelativePlanner:
             self._race_index = idx
             self._crossed_at = None
             self._retries = 0
+            self._miss_anchor = None
+            if self.state == MISS_RETURN:
+                self._enter(PURSUE, now)
+
+        # Wrong-gate miss refund (§13.17): the estimator replaced the missed
+        # anchor with a different gate — full speed on the new leg.
+        if (self._miss_anchor is not None and estimate.gate_position is not None
+                and math.dist(estimate.gate_position, self._miss_anchor)
+                > self.wrong_gate_jump_m):
+            self._retries = max(0, self._retries - 1)
+            self._miss_anchor = None
             if self.state == MISS_RETURN:
                 self._enter(PURSUE, now)
 
@@ -283,6 +303,7 @@ class GateRelativePlanner:
                 self.misses += 1
                 self._retries += 1
                 self._crossed_at = None
+                self._miss_anchor = est.gate_position
                 if self._retries > self.miss_retries:
                     self._enter_abort(est, "miss_retries_exhausted")
                     return self._hold_setpoint()

@@ -57,13 +57,35 @@ latency budget 33 ms (currently ~11–19 ms hybrid).
 
 ## 2. Current state (2026-08-01 overnight, branch `vq2`)
 
+The §13.16 change-set is committed (`681c53e`) and **live-validated by the
+2026-08-01 ten-run session (attempts 24–33, §13.17)**: the g2→3 decoy wall
+is down (6/10 runs crossed gate idx-3), race_reset fired 4× correctly,
+the blind-search exit fired 2× and saved ~12 s each. New best penetration
+**8 gates (idx 0–7) / 50.45 s (attempt 32)**. The new wall is the
+idx-6→7 wrong-gate promotion + no-displacement deadlock (§13.17, weakness
+#1 below).
+
 **Uncommitted work** (if the tree is clean, this was committed since): the
-§13.16 change-set — count-credibility floor + absolute probation cap
-(`vio.py`), `race_reset` stop + blind-search exit + split-backpatch guard
-(`mission/vq2.py`), `StateEstimate.detection_age_s`, `replay_vio.py
---clusters` audit dump, `blind_search_budget_s` in both tomls, 15 new unit
-tests, docs §13.16. Suggested message:
-`fix: promotion count floor + probation cap + race-reset/blind-search stops (13.16)`.
+§13.17 wall-breaker set, owner-approved scope 2026-08-01 — anchor
+displacement (`vio_displace_*`), wrong-gate blacklist
+(`vio_wrong_gate_*`), fluke-crossing backstop fix (`_handover` retires the
+crossing position + takes the prev-plane from the crossing), the
+detection_age quality gate (`vio_det_seen_*`), and the planner's
+wrong-gate retry refund (`wrong_gate_jump_m`); 6 new unit tests; toml
+comment docs; docs §13.17. Validation highlights: replay matrix inert on
+9/11/13/14/15/18/19 (11 diffed IDENTICAL vs a stashed baseline), fires
+onto the real gate 7 on 31 (+0.25 s) and 32 (+0.7 s); **the flagship
+`test_planner_full_course` is GREEN again** (was documented-red 5/8 —
+wrong-cluster promotion at handover is exactly the displaced class).
+Suggested message:
+`fix: anchor displacement + wrong-gate blacklist/refund + det-age gate (13.17)`.
+
+**Owner fair-play ruling (2026-08-01): course memory from OUR OWN past
+attempts' telemetry is ALLOWED** (promotion/search prior, never a blind
+waypoint source; spec §9.3 only bans transmitted track data). This is the
+next rung after the wall-breaker set validates — per-index leg vectors are
+datum-stable run-to-run within a few metres (§13.17 anchor tables) and it
+unlocks turn anticipation for the Phase C speed ladder.
 
 The stack that flew attempt 14 (7 gates): `run_vq2` + `real3391.toml` →
 corner-net hybrid perception (net only < 40 px apparent side, classical
@@ -88,7 +110,7 @@ Known weaknesses, ranked by expected cost to lap time:
 
 | # | Weakness | Evidence | When it bites |
 |---|---|---|---|
-| 1 | **Handover promotion on thin/smeared cluster fields — now DOUBLE-GATED (§13.16, offline-validated, live pending)**: count floor kills the deterministic g2→3 decoy (7-vs-50/97, runs 18/19); the 3.5 s absolute probation cap catches survivors (run 13's 5-vs-21 sits inside the floor's keep zone). Residual: comparable-count phantoms whose alternative cluster expires before the cap fires; offset/low anchors from suspected floor REFLECTIONS (g4→5 run 15, g1→2 run 22) are NOT addressed — that is the cluster field itself. | §13.10–§13.16 | every handover |
+| 1 | **Wrong-gate promotion + no-displacement deadlock (§13.17, the current wall)**: at the idx-6→7 handover the true next gate has ZERO sightings (invisible until the drone turns onto the leg) and the only ready cluster is a real-but-later gate on a similar bearing; once promoted, the wrong-but-real gate supplies accepted fixes forever — nothing can displace a healthy anchor even when the real gate later builds a bigger, nearer cluster. Both deep runs (31/32) died here; 32's splits 7/8 were flukes. Endgame wrong-gate misses then decay retry speed to 0.8 m/s (105 s tour). Candidate fixes calibrated in §13.17: nearer-cluster displacement, wrong-gate miss classification, ribbon bearing, course memory (owner ruling). The §13.16 double gate itself is live-validated — g2→3 decoy promotion is gone. | §13.17 | idx-6→7 now; every blind turn eventually |
 | 2 | Mid-run recovery — searches are DETECTOR-BLIND 0/5 live (§13.16): the blind-search exit now caps the loss at 8 s + the `race_reset` stop kills the post-crash flail, but nothing yet makes a search SUCCEED (oblique/distant detector blindness); the run-20/22 clip mechanism (anchor offset + final-approach fix drought from ~8 m) needs the Phase B item-3 measurement; launch-slide gate-0 risk (§13.5) bit again in 21 | attempts 14–22 | any miss |
 | 3 | Launch + gate-0 leg fat | best 5.75 s for 10.7 m (≈1.9 m/s) | every run, ~3–4 s |
 | 4 | Course unknown past gate 7 | attempt 14 died at gate 7 | completion + everything downstream |
@@ -275,3 +297,4 @@ Raising `command_rate_hz` toward <100 Hz stays last (measure that it helps).
 | 2026-07-31 | 3.0/3.0 | 5,3,0/? | DNF ×3 | attempts 15–17 (§13.15): g4→5 offset anchor deadlock (15, → desperate tier); g2→3 phantom again (16); launch-slide gate-0 miss (17) |
 | 2026-07-31 | 3.0/3.0 | 3,3/? | DNF ×2 | attempts 18+19 (§13.16): g2→3 promoted the 7-count decoy over the 50–97-count REAL gate 3 — deterministic; blind pursuit, blind 20 s search. Fix: count floor + absolute probation cap |
 | 2026-07-31 | 3.0/3.0 | 1,1,2/? | DNF ×3 | attempts 20–22 (§13.16): anchor-offset clips (short g1 fragment / 1.4 m-low g2) → miss → 0/3 blind searches; 21 add launch-leg clip (§13.5) + 20 s post-reset flail. Fix: race_reset stop + 8 s blind-search exit |
+| 2026-08-01 | 3.0/3.0 | 5,4,4,5,2,1,1,**7**,**8**,4/? | DNF ×10 | attempts 24–33 (§13.17): §13.16 all validated live; NEW BEST 8 gates / 50.45 s (32). Wall: idx-6→7 wrong-gate promotion (31/32); g3→4 aircraft-corridor clips at sub-metre altitude (25/26/33); floor-level idx-5 gate grounded 24; launch clips in 24/29 (§13.5, ~2/10 tax) |

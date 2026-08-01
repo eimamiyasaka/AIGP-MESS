@@ -1138,6 +1138,168 @@ final-approach fix drought behind the run-20/22 clips (measure per plan3
 Phase B item 3 before touching aim knobs), and the launch slide (§13.5,
 bit again in 21).
 
+### 13.17 Attempts 24–33: §13.16 validated live; the idx-6→7 wrong-gate wall; the low aircraft corridor (2026-08-01 night, analysed 2026-08-01)
+
+Ten Training runs at 3 m/s (`real3391.toml`), all on the committed §13.16
+change-set (config verified per bundle: `vio_anchor_count_frac = 0.2`,
+`vio_anchor_probation_max_s = 3.5`, `blind_search_budget_s = 8.0`).
+Dir↔attempt mapping verified by frame-timestamp vs bundle wall-clock
+(the handoff note's guess was off by one after 29): 24 `002410Z`,
+25 `002511Z`, 26 `002559Z`, 27 `002641Z`, 28 `002748Z`, 29 `002917Z`,
+30 `002954Z`, 31 `003035Z`, 32 `003315Z`, 33 `003613Z`.
+
+| att | gates (idx) | stop | mechanism |
+|---|---|---|---|
+| 24 | 5 (0–4) | race_reset | launch clip 2.44 survived; clipped the floor-level idx-5 gate (anchor z −0.0) at 2.82 → grounded → sim re-rack |
+| 25 | 4 (0–3) | race_reset | threat-2 2.57 ~3 s after split 4 on the g3→4 aircraft corridor (~est (50,0)) → grounded |
+| 26 | 4 (0–3) | race_reset | same family as 25 (2.05 clip) |
+| 27 | 5 (0–4) | lost_visual | 1 miss; **blind-search 8 s exit fired correctly** |
+| 28 | 2 (0–1) | lost_visual | clip salad (8.27 peak, 2 292 scrapes); 20 s search WITH detections (not blind) |
+| 29 | 1 (0) | race_reset | gate-0/1 clips 2.32/3.70 → tumble; **race_reset stop capped the post-crash fiction at ~6 s** (est hit 38 m/s — fiction as designed) |
+| 30 | 1 (0) | lost_visual | 1 miss; **blind-search 8 s exit fired correctly** |
+| 31 | **7 (0–6)** | miss_retries_exhausted | idx-6→7 wrong-gate promotion (below); 4 misses, never found real g7 |
+| 32 | **8 (0–7)** | miss_retries_exhausted | same wall; splits 7+8 were FLUKES (below); 105 s endgame tour |
+| 33 | 4 (0–3) | race_reset | g3→4 corridor clip 2.52 → miss → 18 s search (blind exit DISARMED by detections — the §13.16 garbage-detection residual BIT) → 10.37 strike |
+
+**§13.16 verdict — all four changes worked live:** the g2→3 decoy wall is
+DOWN (six runs crossed gate idx-3, splits 15.5–18.9 s; zero decoy
+promotions at that handover in any bundle); `race_reset` fired 4× correctly
+(post-crash flail ~6 s vs attempt-21's 20); the blind-search exit fired 2×
+(27, 30) and saved ~12 s each. Residual confirmed: run 33's search ran 18+ s
+because raw detections (the 60–130 m garbage class and/or distant real
+gates) disarm the exit — the §13.16-deferred conf/range gate on
+`_det_seen_t_us` is now measured-justified.
+
+**New best penetration: 8 gates (idx 0–7), 50.45 s race time (attempt 32);
+31 took 7 gates / 41.35 s.** Session-best splits: g1 6.07 s (33), full
+ladder 6.07 / 12.37 / 15.50 / 20.53 / 28.6 / 36.6 / 41.3 / 50.5. Within-run
+anchor table (run 32 flight datum, all crossed ON-anchor, est−anchor
+< 1.5 m at every split): idx-0 (11,0,−0.6), idx-1 (26.7,10.1,−3.1),
+idx-2 (35.0,13.0,−2.2), idx-3 (45.0,5.0,−0.7), idx-4 (61.2,−9.8,−0.1),
+idx-5 (81.1,−17.7,−0.2), idx-6 (95.6,−16.7,−5.1), idx-7 ≈ (109,−6,−5)
+(from the split-8 crossing est). **Gates idx-3/4/5 are NEAR-FLOOR (aperture
+centre ~0.1–1.0 m) down a corridor of parked fighter aircraft**
+(frame-confirmed) — this is the floor-scrape belt (threat-1 spam in every
+run) and the clip zone that killed 25/26/33 (lateral margin to parked jets
+at sub-metre altitude), plus the floor-level idx-5 gate that grounded 24.
+Gates idx-6/7 are on the elevated section (z −5.1/−5.5).
+
+**THE WALL — idx-6→7 wrong-gate promotion (both deep runs, and it is
+structural, not a lottery):** replay `--clusters` at run 32's idx-6→7
+handover shows the real gate idx-7 (≈15 m out, ~41° left of the crossing
+axis, elevated) had **zero sightings** — the only ready cluster was
+n=69 at (111.6,0.5,−5.2) (replay datum): a real-but-later gate ~26 m out
+on a similar bearing, accumulated during the ramp approach. Promotion
+picked the only candidate it had; no rule change at the handover fixes
+this — **the real next gate is invisible until the drone turns onto the
+(wrong) leg**. It then DID become visible and built n=72 (+n=27 fragment)
+clusters ~8 m nearer than the anchor — but nothing in the design can
+displace a healthy anchor, because the wrong-but-real gate keeps supplying
+ACCEPTED fixes (fix age 0.0–0.1 s all the way down the wrong approach).
+Estimated-plane crossing → no sim split → miss → tour. Run 32's splits 7
+and 8 were flukes: the curved pursuit path threaded the real gate idx-6
+and idx-7 planes while chasing wrong anchors (split-8 fired at est
+(109.3,−6.1) while the pursued anchor sat at (109.5,**+5.2**) — 11 m off).
+Frame forensics of the endgame (attempt 32, 00:34:09–00:35:54 UTC): four
+serial anchors — (115.8,18.1,−4.0), (108.9,−7.8,−4.6), (144.2,5.2,−1.0),
+(151.6,13.6,−0.2) — each a REAL gate (mid-crossing frames show clean
+aperture passes, e.g. 00:34:17), none the sequence-active idx-8, each miss
+decaying retry speed 3→1.1→0.8 m/s; the tour burned 105 s and ended with
+floor scrapes under two near-floor far-course gates. Two mechanism notes:
+(1) anchor #2 (108.9,−7.8) was the just-crossed REAL gate idx-7 — the
+backstop could not veto it because a fluke crossing retires the WRONG
+position (`_handover` retired the pursued (109.5,+5.2), not the real gate);
+(2) wrong-gate misses are indistinguishable from alignment misses to the
+planner, so `retry_speed_factor` punishes exactly the case where full
+speed to a DIFFERENT candidate is wanted.
+
+**Ribbon/beacon forensics:** the blue course ribbon is confirmed drawn
+through the gates IN SEQUENCE, including elevated spans (the "converging
+beams" in the 25/33 pre-clip frames and the "vertical column" behind the
+attempt-32 beam gate are elevated ribbon segments + bloom, seen edge-on).
+A control frame at a known-active gate (32 @ 00:33:35, idx-3) shows NO
+beam/flare at the active gate → **no active-gate beacon exists**; the
+yellow base flares are floor taxiway markings under bloom. The ribbon
+remains the only in-frame course-sequence signal. Station pillar numbers
+(04/09/12/13/17/22/26/27…) are legible landmarks throughout.
+
+**Operator hypotheses adjudicated:** (a) machine load — no starvation
+signature in any failure mechanism (clean-leg fix ages 0.0–0.2 s; 5 202
+detections over 4 138 frames in the run-32 replay; the failures are
+structural); not directly instrumented, canary discipline stands.
+(b) floor collisions — real, explained by the near-floor course section
+plus launch-slide scrapes; not an estimator bug. (c) camera tilt — not
+implicated in any of the ten failures (approach-from-below crossed the
+low gates cleanly in the deep runs).
+
+**Changes (the "wall-breaker set", owner-approved scope 2026-08-01, all
+offline-validated per plan3 rule 8 before any flight):**
+
+1. **Anchor displacement** (`vio.py _try_displace`; knobs `vio_displace_*`,
+   code defaults margin 5 m / min-plane 6 m / min-count 10 / fresh 1.0 s):
+   a ready, FRESH, count-credible (≥ max(10, 0.2× anchor support, where
+   support = origin cluster count + accepted fixes)), admissible,
+   beyond-previous-plane cluster ≥5 m NEARER to the drone than the current
+   anchor displaces it — once per index, only while the anchor plane is
+   ≥6 m away. The outgoing anchor is dropped WITHOUT retiring (it is a
+   real gate a later index may need). Margin sits above the §13.11
+   fragment family (~2.6 m); count floor above every measured decoy
+   (≤9 sightings).
+2. **Wrong-gate blacklist** (`vio.py _wrong_gate_check`; `vio_wrong_gate_s`
+   1.5, `vio_wrong_gate_fix_age_s` 0.5): crossing the anchored plane on
+   fresh fixes with the index frozen for 1.5 s blacklists the anchor
+   position for THIS index (radius = backstop's 5 m; cleared at handover)
+   and drops the anchor. The fresh-fix gate keeps post-crash estimator
+   fiction from qualifying. Residual risk, accepted: a max-decay retry
+   (0.8 m/s) crossing a REAL gate with est bias > ~1 m at the plane could
+   blacklist it prematurely — measured bias at fixed planes is
+   0.25–0.66 m (margin ~1.5×).
+3. **Fluke-crossing backstop fix** (`vio.py _handover`): when the index
+   advances while the pursued anchor is > 5 m from the drone, the
+   crossing POSITION is retired too (run 32's endgame anchor #2 was the
+   just-crossed gate — the backstop held only the wrong pursued position)
+   and the previous-plane datum is taken from the crossing (point = est
+   position, normal = direction of travel) instead of the wrong anchor's
+   plane.
+4. **detection_age quality gate** (`vio_det_seen_max_range_m` 45 /
+   `vio_det_seen_min_conf` 0.15): only anchorable-quality detections
+   refresh `detection_age_s` — the 60–130 m garbage class no longer
+   disarms the blind-search exit (run 33's 18 s search).
+5. **Wrong-gate retry refund** (`gate_relative.py`, `wrong_gate_jump_m`
+   5.0): the anchor position jumping >5 m after a miss means the
+   estimator swapped targets — the retry is refunded (speed decay AND
+   budget) and MISS_RETURN hands straight back to PURSUE. `misses` keeps
+   counting (diagnostics + DSQ logic untouched).
+
+**Validation (2026-08-01):** units — 5 new estimator tests (garbage gate,
+blacklist lifecycle incl. handover clearing, displacement fire,
+displacement margin/count rejections, fluke-crossing backstop) + 1 planner
+refund test; estimator 66/66, mission 43/43, lint clean. Replay matrix
+(all with `--clusters`): 9/11/13/14/15/18/19 reproduce their
+§13.16-documented timelines EXACTLY (9 six handovers incl. h≈7.8 gate 6;
+13 decoy retires at +3.5 s → real g3; 15 desperate tier at 51.48 s;
+18/19 real gate 3 to 0.1 m) and run 11 diffs IDENTICAL against a
+stashed-baseline replay — the new machinery is provably inert on every
+bundle where current behaviour is right. On the wall bundles it fires as
+designed: **31 promotes the wrong gate at the idx-6→7 handover (only
+ready cluster, n=33 vs the real gate's n=3/age 0.1 s) and DISPLACES onto
+the real gate 7 0.25 s later; 32 displaces at +0.7 s** — and 32's
+subsequent fluke split then takes the normal handover path because the
+anchor is already the crossed gate. Closed-loop: `test_vio_full_course`
+GREEN (75 s); **the flagship `test_planner_full_course` is GREEN (80 s)
+— it was documented-red (§13.15/§13.16, 5/8 with wrong-cluster promotion
+at handover), exactly the class displacement fixes**; e2e 7/7 (main race
+passes standalone in 70 s; its in-sequence failure is the documented
+load flake); canary 17/17 (one load flake, passes standalone, rule 5).
+
+**Owner rulings this session:** speed-over-reliability stands; and
+**cross-attempt course memory from OUR OWN telemetry is ALLOWED** (prior
+only, never blind waypoints) — the next rung after this set validates
+live, unlocking turn anticipation for the Phase C ladder. Deferred/not
+addressed: the ribbon-bearing discriminator (revisit only if displacement
+proves insufficient live), the g3→4 aircraft-corridor clip margin, the
+§13.5 launch clip (~2/10 tax), and the near-floor scrape belt.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |

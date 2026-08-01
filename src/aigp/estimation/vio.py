@@ -290,6 +290,43 @@ class VisualInertialEstimator:
         # field (run 13: 4.0 s), so 4.0 lost the race by 0.05 s (measured,
         # replay round 2) and 3.5 wins it with margin.
         self.anchor_probation_max_s = float(p.get("vio_anchor_probation_max_s", 3.5))
+        # Anchor displacement (sim_findings2 §13.17): at a blind-turn handover
+        # the true next gate can have ZERO sightings (invisible until the
+        # drone turns onto the leg) and promotion correctly picks a
+        # real-but-later gate on a similar bearing — which then supplies
+        # accepted fixes forever, so neither probation nor re-anchoring can
+        # ever displace it (both deep 2026-08-01 runs died exactly here at
+        # idx-6→7 while the REAL gate 7 built an n=72 cluster 8 m nearer).
+        # A ready, fresh, count-credible, admissible cluster ≥ margin NEARER
+        # to the drone than the current anchor (and beyond the previous
+        # plane) replaces it — once per index, and only while the anchor
+        # plane is still ≥ displace_min_plane_m away (never a near-plane
+        # swap). The margin sits above the §13.11 fragment offset family
+        # (~2.6 m measured) and the count floor above every measured decoy
+        # cluster (≤9 sightings); the outgoing anchor is dropped WITHOUT
+        # retiring — it is a real gate some later index may need.
+        self.displace_margin_m = float(p.get("vio_displace_margin_m", 5.0))
+        self.displace_min_plane_m = float(p.get("vio_displace_min_plane_m", 6.0))
+        self.displace_min_count = int(p.get("vio_displace_min_count", 10))
+        self.displace_fresh_s = float(p.get("vio_displace_fresh_s", 1.0))
+        # Wrong-gate classification (§13.17): crossing the anchored plane ON
+        # FRESH FIXES without the sim advancing the index means the anchor is
+        # a real gate that is not the sequence-active one (frame-confirmed:
+        # attempt 32 aperture-crossed four such gates). The anchor position is
+        # blacklisted for THIS index (cleared at handover — a later index may
+        # legitimately anchor the same gate) and the anchor dropped without
+        # retiring. Confirm window must outlive the 4 Hz status quantization
+        # plus est error at the plane; fresh-fix gate keeps post-crash
+        # estimator fiction from ever qualifying.
+        self.wrong_gate_s = float(p.get("vio_wrong_gate_s", 1.5))
+        self.wrong_gate_fix_age_s = float(p.get("vio_wrong_gate_fix_age_s", 0.5))
+        # detection_age_s quality gate (§13.16 deferred, §13.17 measured
+        # biting: run 33's hopeless search ran 18+ s because 60-130 m garbage
+        # pseudo-detections disarmed the blind-search exit). Only detections
+        # inside the anchorable range with anchorable confidence count as
+        # "the camera sees something".
+        self.det_seen_max_range_m = float(p.get("vio_det_seen_max_range_m", 45.0))
+        self.det_seen_min_conf = float(p.get("vio_det_seen_min_conf", 0.15))
         self.imu_stale_s = float(p.get("vio_imu_stale_s", 0.5))
         # Real capture->correction latency is transport + detector + queue: a
         # loaded machine measurably pushes it past 150 ms, and every
@@ -331,7 +368,11 @@ class VisualInertialEstimator:
         self._fix_t_us: int | None = None
         self._anchor_t_us: int | None = None  # promotion time (confirmation datum)
         self._probation_live_s = 0.0  # VISION-LIVE unconfirmed time (§13.12)
-        self._det_seen_t_us: int | None = None  # last tick ANY detection arrived
+        self._det_seen_t_us: int | None = None  # last QUALITY detection (§13.17 gate)
+        self._anchor_support = 0  # origin cluster count + accepted fixes since
+        self._displaced_index: int | None = None  # displacement once-per-index guard
+        self._wrong_gates: list[Vec3] = []  # §13.17 per-index blacklist
+        self._cross_t_us: int | None = None  # fresh-fix anchor-plane crossing time
         self._last_dt = 0.0
         self._reanchor_t_us = 0  # cooldown so re-anchoring cannot oscillate
         # Scale check (sim_findings2 §8.4): per-square weighted LS of PnP range
@@ -412,8 +453,13 @@ class VisualInertialEstimator:
 
         for det in detections:
             self._apply_detection(det, q_full)
-        if detections:
-            self._det_seen_t_us = self._t_us
+            # detection_age_s counts QUALITY sightings only (§13.17): the
+            # 60-130 m garbage class must not disarm the blind-search exit.
+            if (
+                det.range_m <= self.det_seen_max_range_m
+                and det.confidence >= self.det_seen_min_conf
+            ):
+                self._det_seen_t_us = self._t_us
         # Probation clock (§13.12): unconfirmed-anchor time accumulates ONLY
         # while vision is live — a phantom anchor starves of fixes WHILE
         # detections keep arriving (they land unassociated); a real anchor in
@@ -436,6 +482,10 @@ class VisualInertialEstimator:
             self._probation_check()
             if self._anchor is not None:
                 self._try_reanchor()
+            if self._anchor is not None:
+                self._wrong_gate_check()
+            if self._anchor is not None:
+                self._try_displace()
         # Yaw corrections change q_full; rebuild for the emitted estimate.
         q_full = _quat_mul(_yaw_quat(self._yaw_off), att.quat)
 
@@ -605,6 +655,7 @@ class VisualInertialEstimator:
             )
 
         self._fix_t_us = self._t_us
+        self._anchor_support += 1
 
     def _scale_update(self, square: str, pnp_rng: float) -> None:
         if self._t_us is None or self._anchor0 is None:
@@ -672,6 +723,10 @@ class VisualInertialEstimator:
         """
         h = -mean[2]
         if not (self.anchor_height_min_m <= h <= self.anchor_height_max_m):
+            return False
+        # Wrong-gate blacklist (§13.17): crossed-on-fresh-fixes-without-a-split
+        # gates are real but not THIS index's — cleared at handover.
+        if any(math.dist(mean, w) <= self.retired_radius_m for w in self._wrong_gates):
             return False
         return all(math.dist(mean, r) > self.retired_radius_m for r in self._retired)
 
@@ -743,6 +798,8 @@ class VisualInertialEstimator:
         # replacement may stay fix-less through the return maneuver).
         self._anchor_t_us = self._t_us if probation else None
         self._probation_live_s = 0.0
+        self._anchor_support = best.count  # grows with accepted fixes (§13.17)
+        self._cross_t_us = None  # new anchor = new plane
         # Rebase the dead-reckoned track for the scale check (§8.4).
         self._p_dr = list(self._p)
         self._v_dr = list(self._v)
@@ -836,14 +893,114 @@ class VisualInertialEstimator:
         self._reanchor_t_us = self._t_us
         self._anchor_from(min(cand, key=lambda c: math.dist(c.mean(), self._p)), probation=False)
 
+    def _anchor_plane_d(self) -> float | None:
+        """Signed distance of the estimate to the anchored plane (negative =
+        before the gate, the planner's convention)."""
+        anchor = self._anchor
+        if anchor is None:
+            return None
+        n = (math.cos(anchor.yaw), math.sin(anchor.yaw), 0.0)
+        return sum((p - g) * ni for p, g, ni in zip(self._p, anchor.pos, n, strict=True))
+
+    def _wrong_gate_check(self) -> None:
+        """Blacklist an anchor whose plane we crossed on FRESH fixes without
+        the sim advancing the index (§13.17): the fixes prove we really were
+        at that gate, the frozen index proves it is not the sequence-active
+        one (attempt 32 aperture-crossed four such gates, frame-confirmed).
+        _handover clears the blacklist — the same gate may be a LATER index's
+        target, which is also why the anchor is dropped, never retired."""
+        if self._t_us is None:
+            return
+        d = self._anchor_plane_d()
+        if d is None:
+            return
+        if d < 0.0:
+            self._cross_t_us = None
+            return
+        if self._cross_t_us is None:
+            fresh = (
+                self._fix_t_us is not None
+                and (self._t_us - self._fix_t_us) / 1e6 <= self.wrong_gate_fix_age_s
+            )
+            if fresh:
+                self._cross_t_us = self._t_us
+            return
+        if (self._t_us - self._cross_t_us) / 1e6 <= self.wrong_gate_s:
+            return
+        anchor = self._anchor
+        assert anchor is not None
+        self._wrong_gates.append(tuple(anchor.pos))
+        self._anchor = None
+        self._cross_t_us = None
+        self._prev_fix.clear()
+        self._try_anchor()
+
+    def _try_displace(self) -> None:
+        """Displace a healthy anchor with a substantially NEARER credible
+        cluster (§13.17). See the constructor comment for the measured
+        failure this exists for; every guard below is calibrated there."""
+        anchor = self._anchor
+        if anchor is None or self._t_us is None:
+            return
+        if self._displaced_index == anchor.index:
+            return
+        d = self._anchor_plane_d()
+        if d is None or d > -self.displace_min_plane_m:
+            return
+        self._expire_clusters()
+        a_dist = math.dist(anchor.pos, self._p)
+        count_floor = max(
+            float(self.displace_min_count), self.anchor_count_frac * self._anchor_support
+        )
+        fresh_us = int(self.displace_fresh_s * 1e6)
+        cands = [
+            c
+            for c in self._clusters
+            if c.count >= count_floor
+            and self._t_us - c.last_t_us <= fresh_us
+            and self._anchor_candidate_ok(c.mean())
+            and math.dist(c.mean(), self._p) <= a_dist - self.displace_margin_m
+        ]
+        if self._prev_plane is not None:
+            point, normal = self._prev_plane
+            cands = [
+                c
+                for c in cands
+                if sum((m - pt) * n for m, pt, n in zip(c.mean(), point, normal, strict=True))
+                > 0.0
+            ]
+        if not cands:
+            return
+        self._displaced_index = anchor.index
+        # The outgoing anchor is a real-but-later gate: drop WITHOUT retiring.
+        self._anchor_from(min(cands, key=lambda c: math.dist(c.mean(), self._p)), probation=False)
+
     def _handover(self, new_index: int) -> None:
         self._race_index = new_index
         if self._anchor is not None:
             a = self._anchor
             self._prev_plane = (tuple(a.pos), (math.cos(a.yaw), math.sin(a.yaw), 0.0))
             self._retired.append(tuple(a.pos))
-            if len(self._retired) > 16:
+            if math.dist(a.pos, self._p) > self.retired_radius_m:
+                # Fluke crossing (§13.17): the index advanced while the
+                # pursued anchor is far away — the sim just confirmed a gate
+                # HERE, not there. Retire the crossing position too (or its
+                # back face re-anchors, measured in attempt 32), and take the
+                # previous-plane datum from the crossing itself: the pursued
+                # anchor's plane points at the WRONG gate and would misfilter
+                # the next promotion. Direction of travel approximates the
+                # crossed gate's normal.
+                self._retired.append(tuple(self._p))
+                vh = math.hypot(self._v[0], self._v[1])
+                if vh > 0.5:
+                    self._prev_plane = (
+                        tuple(self._p),
+                        (self._v[0] / vh, self._v[1] / vh, 0.0),
+                    )
+            while len(self._retired) > 16:
                 self._retired.pop(0)
+        self._wrong_gates.clear()
+        self._cross_t_us = None
         self._anchor = None
         self._prev_fix.clear()
         self._try_anchor()

@@ -702,6 +702,155 @@ def test_detection_age_tracks_raw_detector_activity():
     assert est.detection_age_s > 0.9
 
 
+# ---- wrong-gate handling (§13.17: displacement, blacklist, fluke, det gate) -----
+
+
+def test_detection_age_ignores_garbage_class_detections():
+    """§13.17: 60-130 m pseudo-detections (and sub-confidence blobs) must not
+    count as "the camera sees something" — they disarmed run 33's
+    blind-search exit for 18+ s."""
+    f = _Feeder()
+    f.run(1.5)
+    est = f.run(1.0, detect=_gate0_detect())
+    assert est.detection_age_s is not None and est.detection_age_s < 0.1
+    est = f.run(2.0, detect=_sighting((70.0, 30.0, -2.0), conf=0.5))
+    assert est.detection_age_s > 1.9, "beyond-range garbage refreshed detection_age"
+    est = f.run(1.0, detect=_sighting((20.0, 8.0, -1.0), conf=0.05))
+    assert est.detection_age_s > 2.9, "sub-confidence garbage refreshed detection_age"
+    est = f.run(0.5, detect=_sighting((20.0, 8.0, -1.0), conf=0.5))
+    assert est.detection_age_s < 0.1, "a quality sighting must refresh it"
+
+
+def test_wrong_gate_plane_crossing_drops_and_blacklists_the_anchor():
+    """§13.17 (attempt 32's endgame): crossing the anchored plane ON FRESH
+    FIXES with the index frozen proves the anchor is a real-but-wrong gate.
+    It must be dropped (not retired) and blacklisted for THIS index; the
+    blacklist clears at the next handover."""
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())            # anchor (10,0,0), confirmed
+    # Fly through the plane on fresh fixes (true pose past x=10, index frozen).
+    for i in range(1, 25):
+        f.run(0.1, detect=_gate0_detect(p_true=(0.5 * i, 0.0, 0.0)))
+    est = f.est
+    assert est.gate_position is not None and est.position[0] > 10.5, (
+        f"setup: estimate must have crossed the plane on fixes: {est.position}"
+    )
+    # Hold past the plane WITH fixes flowing (attempt 32's exact shape: the
+    # wrong gate keeps supplying accepted fixes) — the timer must fire anyway.
+    est = f.run(2.0, detect=_gate0_detect(p_true=(12.0, 0.0, 0.0)))
+    assert est.gate_position is None, (
+        f"wrong-gate anchor survived the frozen-index crossing: {est.gate_position}"
+    )
+    # Its sightings continue: the per-index blacklist must refuse to re-anchor.
+    est = f.run(1.0, detect=_gate0_detect(p_true=(12.0, 0.0, 0.0)))
+    assert est.gate_position is None, (
+        f"blacklisted wrong gate re-anchored for the same index: {est.gate_position}"
+    )
+    # Handover clears the blacklist — a LATER index may need this very gate.
+    # Tolerance covers the ~2 m datum drift accumulated while un-anchored.
+    est = f.run(1.0, gate_index=1, detect=_gate0_detect(p_true=(12.0, 0.0, 0.0)))
+    assert est.gate_position is not None and math.dist(est.gate_position, GATE0_C) < 3.0, (
+        f"blacklist failed to clear at handover: {est.gate_position}"
+    )
+
+
+def test_displacement_takes_substantially_nearer_credible_cluster():
+    """§13.17 (the idx-6→7 wall): a wrong-but-real anchor keeps accepting
+    fixes forever; a heavily-sighted FRESH cluster ≥5 m nearer must displace
+    it — once per index."""
+    far_c = (25.0, 5.0, -1.0)
+    near_c = (14.0, -3.0, -1.0)
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_sighting(far_c, conf=0.7))
+    assert math.dist(f.est.gate_position, far_c) < 1.0
+
+    def both(fid, t_us):
+        return _sighting(far_c, conf=0.7)(fid, t_us) + _sighting(near_c, conf=0.7)(fid, t_us)
+
+    est = f.run(1.5, detect=both)
+    assert math.dist(est.gate_position, near_c) < 1.0, (
+        f"nearer credible cluster failed to displace the far anchor: {est.gate_position}"
+    )
+
+    # Once per index: an even nearer credible cluster must NOT displace again.
+    def more(fid, t_us):
+        return (_sighting(near_c, conf=0.7)(fid, t_us)
+                + _sighting((7.0, 0.0, -1.0), conf=0.7)(fid, t_us))
+
+    est = f.run(1.5, detect=more)
+    assert math.dist(est.gate_position, near_c) < 1.0, (
+        f"displacement fired twice for one index: {est.gate_position}"
+    )
+
+
+def test_displacement_rejects_marginal_and_thin_clusters():
+    """The §13.11 fragment family sits ~2.6 m nearer and decoy clusters carry
+    ≤9 sightings — neither may displace a healthy anchor (margin 5 m, count
+    floor 10)."""
+    far_c = (25.0, 5.0, -1.0)
+    marginal_c = (21.5, 4.0, -1.0)                # only ~3.6 m nearer
+    thin_c = (12.0, -2.0, -1.0)                   # much nearer, sparse support
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_sighting(far_c, conf=0.7))
+
+    def with_marginal(fid, t_us):
+        return (_sighting(far_c, conf=0.7)(fid, t_us)
+                + _sighting(marginal_c, conf=0.7)(fid, t_us))
+
+    est = f.run(1.5, detect=with_marginal)
+    assert math.dist(est.gate_position, far_c) < 1.0, (
+        f"a <5 m-nearer cluster displaced the anchor: {est.gate_position}"
+    )
+
+    thin_every = [0]
+
+    def with_thin(fid, t_us):
+        dets = _sighting(far_c, conf=0.7)(fid, t_us)
+        thin_every[0] += 1
+        if thin_every[0] % 8 == 0:                # fresh but never 10 in-window
+            dets += _sighting(thin_c, conf=0.7)(fid, t_us)
+        return dets
+
+    est = f.run(1.5, detect=with_thin)
+    assert math.dist(est.gate_position, far_c) < 1.0, (
+        f"a thin cluster displaced the anchor: {est.gate_position}"
+    )
+
+
+def test_fluke_handover_retires_the_crossing_position():
+    """§13.17 (attempt 32): the index advanced while the pursued anchor was
+    far away — the sim confirmed a gate at the DRONE's position, and that
+    position must enter the backstop or its back face re-anchors seconds
+    later (measured: anchor #2 of the endgame tour was the just-crossed
+    gate)."""
+    wrong_c = (24.0, 12.0, -1.0)
+    f = _Feeder()
+    f.run(1.5)
+    f.run(1.0, detect=_sighting(wrong_c, conf=0.7))
+    assert math.dist(f.est.gate_position, wrong_c) < 1.0
+
+    # Drive the estimate to ~(12,2) on fixes of the wrong anchor.
+    def moving(x, y):
+        def detect(fid, t_us):
+            return [_detection((x, y, 0.0), Q_LEVEL, wrong_c, GATE0_N, fid, t_us, conf=0.7)]
+        return detect
+
+    for i in range(1, 25):
+        f.run(0.1, detect=moving(0.5 * i, i / 12.0))
+    assert f.est.position[0] > 10.5
+
+    # The sim says a gate was crossed HERE; the anchor is 12+ m away.
+    f.run(0.05, gate_index=1)
+    # A gate right at the crossing point (its back face) must not anchor.
+    est = f.run(1.5, gate_index=1, detect=_sighting((13.0, 2.5, -1.0), conf=0.7))
+    assert est.gate_position is None or math.dist(est.gate_position, (13.0, 2.5, -1.0)) > 2.0, (
+        f"back face of the fluke-crossed gate re-anchored: {est.gate_position}"
+    )
+
+
 # ---- look-through handover ------------------------------------------------------
 
 GATE1_C = (20.0, 5.0, 0.0)

@@ -130,6 +130,14 @@ trace_interval_s = 0.5
 # §13.12) + vio_anchor_probation_max_s = 3.5 (absolute estimator-time cap
 # — the vision-live clock freezes during a detector-blind phantom pursuit),
 # vio_reanchor_desperate_s = 8 (§13.15 deadlock breaker).
+# Wrong-gate handling since §13.17 (attempts 24-33 forensics), code defaults:
+# vio_displace_* (a ready fresh count-credible cluster ≥5 m NEARER than the
+# anchor displaces it once per index — the idx-6→7 wall breaker),
+# vio_wrong_gate_s/vio_wrong_gate_fix_age_s (fresh-fix plane crossing with a
+# frozen index blacklists the anchor for this index), and
+# vio_det_seen_max_range_m/vio_det_seen_min_conf (detection_age_s counts
+# quality sightings only — the 60-130 m garbage class disarmed run 33's
+# blind-search exit).
 gyro_signs = [-1.0, -1.0, -1.0]
 
 [planning]
@@ -141,7 +149,9 @@ gyro_signs = [-1.0, -1.0, -1.0]
 # crossing_speed 3.0 — the Phase 5 conservative rung; Phase 8 raises them),
 # vision-health throttling (fix_age_slow_s/sigma_slow_m + the fix_timeout_s
 # give-up), anchor-gap policy (coast_timeout_s/scan_delay_s/scan_rate),
-# miss handling (miss_grace_s/miss_retries/retry_speed_factor), takeoff, and
+# miss handling (miss_grace_s/miss_retries/retry_speed_factor + the §13.17
+# wrong_gate_jump_m refund — an anchor swapped >5 m after a miss refunds the
+# retry so the new leg flies full speed), takeoff, and
 # the approach-from-below shape (approach_below_m/floor_margin_m/
 # vertical_gain/vertical_speed_max — the 20° camera up-tilt bottom-clips a
 # level approach from ~7-8 m out, measured live, sim_findings2 §12).
