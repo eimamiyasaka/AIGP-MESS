@@ -100,7 +100,7 @@ def main() -> int:
         # Same §13.18 course-memory injection as run_vq2 (soft prior; a
         # bundle config without the key replays exactly as flown).
         from aigp.vq2 import load_course_hints
-        legs, _vias = load_course_hints(Path(hints_file))
+        legs, _vias, _speeds = load_course_hints(Path(hints_file))
         estimation["course_hints_legs"] = legs
         print(f"course hints: {len(legs)} legs from {hints_file}")
     vio = VisualInertialEstimator(estimation)

@@ -333,9 +333,15 @@ class VQ2Mission:
         abort = getattr(self._planner, "abort_reason", None)
         if abort is not None:
             return self._stop(str(abort), detail="planner abort")
-        if (rs.race_start_boot_time_ms >= 0
+        if (self.phase != BRINGUP
+                and rs.race_start_boot_time_ms >= 0
                 and rs.sim_boot_time_ms - rs.race_start_boot_time_ms
                 >= self.race_cap_s * 1000.0):
+            # BRINGUP is exempt for the same reason a stale is_finished is
+            # "not ready": the first status after our reset command can
+            # still describe the PREVIOUS session's race (measured: attempt
+            # 67 bringup saw attempt 66's crashed race, 19 min old, and
+            # time_capped at t=0 before the reset's fresh status arrived).
             return self._stop("time_cap")
         if estimate.stale:
             if self._stale_since is None:   # not `or`: a 0.0 clock is falsy

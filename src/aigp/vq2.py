@@ -17,6 +17,7 @@ attempt with a self-reset is what a race director would scrutinise.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from aigp.control import CascadeRateController
@@ -53,19 +54,27 @@ class _FrameSavingPerception:
         return self._inner.process_frame(frame_id, image, sim_time_ns, state)
 
 
-def load_course_hints(path: Path) -> tuple[dict[str, list], dict[str, float]]:
+def load_course_hints(
+    path: Path,
+) -> tuple[dict[str, list], dict[str, float], dict[str, float]]:
     """Parse config/course_hints.toml (course memory v1, sim_findings2
     §13.18 — self-measured from OUR OWN bundles by
     tools/build_course_hints.py, owner-approved fair play) into the
-    (legs, vias) dicts the estimator/planner constructors consume. A missing
-    file raises — a typo must not silently fly hint-less."""
+    (legs, vias, speeds) dicts the estimator/planner constructors consume. A
+    missing file raises — a typo must not silently fly hint-less. ``speed``
+    (hand-seeded, §13.23) caps BOTH the leg's pursuit speed and the previous
+    gate's crossing speed — measured for the g3→4 leg, where the real gate 4
+    was never even DETECTED at 4 m/s (all 7 historical crossings were at
+    3 m/s) and slowing is the only lever that restores acquisition."""
     import tomllib
 
     gates = tomllib.loads(path.read_text(encoding="utf-8")).get("gates", {})
     legs = {k.lstrip("g"): v["leg"] for k, v in gates.items() if "leg" in v}
     vias = {k.lstrip("g"): float(v["via_cross_m"])
             for k, v in gates.items() if "via_cross_m" in v}
-    return legs, vias
+    speeds = {k.lstrip("g"): float(v["speed"])
+              for k, v in gates.items() if "speed" in v}
+    return legs, vias, speeds
 
 
 def run_vq2(config_path: Path, *, mode: str | None = None,
@@ -87,12 +96,13 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
     planning = dict(cfg.planning)
     hints_file = cfg.mission_dict.get("course_hints_file")
     if hints_file:
-        legs, vias = load_course_hints(Path(hints_file))
+        legs, vias, speeds = load_course_hints(Path(hints_file))
         estimation["course_hints_legs"] = legs
         planning["course_hints_via"] = vias
         planning["course_hints_legs"] = legs  # per-leg lineup geometry (§13.20)
-        log.info("course hints: %d legs, %d via offsets from %s",
-                 len(legs), len(vias), hints_file)
+        planning["course_hints_speed"] = speeds  # per-leg speed caps (§13.23)
+        log.info("course hints: %d legs, %d via offsets, %d speed caps from %s",
+                 len(legs), len(vias), len(speeds), hints_file)
 
     vio = VisualInertialEstimator(estimation)
     detector = GateDetector(dict(cfg.perception), attitude=vio.attitude_view())
@@ -110,8 +120,28 @@ def run_vq2(config_path: Path, *, mode: str | None = None,
         _FrameSavingPerception(detector, save_frames)
 
     def _reset(bridge) -> None:
+        # A single reset is measurably unreliable when the previous run's
+        # drone is lying against scenery (2026-08-01 evening: attempts
+        # 66/69/71/72 each burned a bringup on an eaten reset —
+        # race_start_boot_time_ms stayed -1/stale until a second reset).
+        # Verify a FRESH countdown appears and re-send until it does.
         log.info("training mode: resetting the sim for a clean race start")
-        bridge.reset_sim()
+        for attempt in range(4):
+            before = bridge.latest().race_status
+            before_start = before.race_start_boot_time_ms if before else -1
+            bridge.reset_sim()
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                rs = bridge.latest().race_status
+                if (rs is not None and rs.race_start_boot_time_ms >= 0
+                        and rs.sim_boot_time_ms < 10_000
+                        and rs.race_start_boot_time_ms != before_start):
+                    log.info("reset confirmed (attempt %d): start_ms=%d",
+                             attempt + 1, rs.race_start_boot_time_ms)
+                    return
+                time.sleep(0.1)
+            log.warning("reset attempt %d not confirmed — re-sending", attempt + 1)
+        log.warning("reset never confirmed; proceeding (bringup will judge)")
 
     return run_pipeline(
         config_path,

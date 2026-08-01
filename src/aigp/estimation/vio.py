@@ -345,6 +345,28 @@ class VisualInertialEstimator:
         # the widest measured REAL hint hit (run 31's gate 7 at 3.4 m off a
         # n=2-run leg prediction).
         self.hint_tol_m = float(p.get("vio_hint_tol_m", 4.0))
+        # Hint SANITY cap (§13.23, from run 64): the soft fallback above is
+        # correct when no hint exists — but WITH a hint, promoting a cluster
+        # wildly far from the prediction is worse than not promoting (run 64
+        # latched fresh junk 17 m from the predicted gate 2 and flew
+        # BACKWARDS; fail-fast search is the cheaper outcome, per the owner
+        # no-recovery directive). Candidates beyond this radius from an
+        # existing prediction are inadmissible for ordinary promotion.
+        # Generous vs hint_tol because leg medians are only good to a few
+        # metres (n=2 legs) — this is a sanity bound, not an association.
+        self.hint_sane_m = float(p.get("vio_hint_sane_m", 10.0))
+        # Continuous hint repair (§13.23, see _try_hint_repair): a fresh
+        # ready cluster must beat the current anchor's distance-to-prediction
+        # by this margin (and itself sit within hint_tol) to take over.
+        self.hint_repair_margin_m = float(p.get("vio_hint_repair_margin_m", 1.5))
+        # Physical floor for an anchor CENTRE (§13.23, attempt 73): a
+        # floor-sitting gate's 1.5 m aperture centre cannot sit below
+        # ~0.55 m over the floor, yet the g4 anchors measured z = +0.1/+0.5
+        # (BELOW the pad datum — a PnP bias on that occluded low gate), so
+        # the through-aim flew the drone into the bottom bar region and the
+        # adjacent jet. Clamped at promotion and after every correction;
+        # inert when the z-datum has drifted upward (clamp is one-sided).
+        self.anchor_min_centre_m = float(p.get("vio_anchor_min_centre_m", 0.55))
         self._hint_legs: dict[int, Vec3] = {}
         for key, leg in (p.get("course_hints_legs") or {}).items():
             self._hint_legs[int(key)] = (float(leg[0]), float(leg[1]), float(leg[2]))
@@ -392,6 +414,7 @@ class VisualInertialEstimator:
         self._det_seen_t_us: int | None = None  # last QUALITY detection (§13.17 gate)
         self._anchor_support = 0  # origin cluster count + accepted fixes since
         self._displaced_index: int | None = None  # displacement once-per-index guard
+        self._hint_repaired_index: int | None = None  # hint-repair once-per-index guard
         self._wrong_gates: list[Vec3] = []  # §13.17 per-index blacklist
         self._cross_t_us: int | None = None  # fresh-fix anchor-plane crossing time
         self._last_dt = 0.0
@@ -507,6 +530,8 @@ class VisualInertialEstimator:
                 self._wrong_gate_check()
             if self._anchor is not None:
                 self._try_displace()
+            if self._anchor is not None:
+                self._try_hint_repair()
         # Yaw corrections change q_full; rebuild for the emitted estimate.
         q_full = _quat_mul(_yaw_quat(self._yaw_off), att.quat)
 
@@ -638,6 +663,7 @@ class VisualInertialEstimator:
             self._p[i] -= kp * zeta[i]
             self._v[i] -= v_step[i]
             anchor.pos[i] += kg * zeta[i]
+        anchor.pos[2] = min(anchor.pos[2], -self.anchor_min_centre_m)
         self._sig_p = max(0.05, self._sig_p * math.sqrt(max(1e-6, 1.0 - kp)))
         anchor.sigma_m = max(0.05, anchor.sigma_m * math.sqrt(max(1e-6, 1.0 - kg)))
         self._sig_v = max(0.05, self._sig_v * math.sqrt(max(0.25, 1.0 - kp)))
@@ -814,6 +840,11 @@ class VisualInertialEstimator:
             pred, matches = hint
             self._anchor_from(min(matches, key=lambda c: math.dist(c.mean(), pred)))
             return
+        # Hint sanity cap (constructor comment): with a prediction but no
+        # match, only near-prediction clusters may promote at all.
+        pred = self._hint_prediction()
+        if pred is not None:
+            ready = [c for c in ready if math.dist(c.mean(), pred) <= self.hint_sane_m]
         if not ready:
             return
         if self._prev_plane is not None:
@@ -845,9 +876,11 @@ class VisualInertialEstimator:
         )
         rng = math.dist(mean, self._p)
         r = self.meas_base_m + self.meas_frac * rng
+        pos = list(mean)
+        pos[2] = min(pos[2], -self.anchor_min_centre_m)  # constructor comment
         self._anchor = _Anchor(
             index=self._race_index or 0,
-            pos=list(mean),
+            pos=pos,
             yaw=yaw,
             sigma_m=math.sqrt(self._sig_p**2 + r * r),
             sigma_yaw=0.25,
@@ -949,6 +982,16 @@ class VisualInertialEstimator:
                 min(matches, key=lambda c: math.dist(c.mean(), pred)), probation=False)
             return
         admissible = self._count_floor(admissible)
+        # Hint sanity cap (§13.23 constructor comment): the desperate tier
+        # had NO distance bound — replay of run 64 shows it grabbing fresh
+        # junk 20.6 m from the hint prediction after the g2 miss and flying
+        # the drone backwards. With a prediction, desperation still may not
+        # promote outside the sanity radius.
+        pred = self._hint_prediction()
+        if pred is not None:
+            admissible = [
+                c for c in admissible if math.dist(c.mean(), pred) <= self.hint_sane_m
+            ]
         if not admissible:
             return
         cand = admissible
@@ -1005,6 +1048,48 @@ class VisualInertialEstimator:
         self._cross_t_us = None
         self._prev_fix.clear()
         self._try_anchor()
+
+    def _try_hint_repair(self) -> None:
+        """Continuous 'nearest-to-prediction wins' (§13.23): a fresh, ready
+        cluster meaningfully closer to the hint prediction than the CURRENT
+        anchor takes over — once per index, only while the plane is still
+        comfortably ahead.
+
+        Exists for the measured g4 portal trap (attempts 62/65/72): a wrong
+        red object 3–4 m LATERAL of the prediction at the same range is
+        promoted at handover (the real gate is not yet detectable), then
+        receives continuous fresh fixes — so re-anchoring (needs staleness)
+        and displacement (needs 5 m nearer-to-drone) can never fire, while
+        the real gate's later cluster is association-rejected 4 m away. No
+        promotion-time tolerance separates them (the portal sat INSIDE
+        hint_tol in 62/65); only the relative order vs the prediction does."""
+        anchor = self._anchor
+        if anchor is None or self._t_us is None:
+            return
+        if self._hint_repaired_index == anchor.index:
+            return
+        pred = self._hint_prediction()
+        if pred is None:
+            return
+        d = self._anchor_plane_d()
+        if d is None or d > -self.displace_min_plane_m:
+            return
+        a_err = math.dist(anchor.pos, pred)
+        self._expire_clusters()
+        fresh_us = int(self.displace_fresh_s * 1e6)
+        cands = [
+            c
+            for c in self._clusters
+            if c.count >= self.anchor_min_frames
+            and self._t_us - c.last_t_us <= fresh_us
+            and self._anchor_candidate_ok(c.mean())
+            and math.dist(c.mean(), pred) <= a_err - self.hint_repair_margin_m
+            and math.dist(c.mean(), pred) <= self.hint_tol_m
+        ]
+        if not cands:
+            return
+        self._hint_repaired_index = anchor.index
+        self._anchor_from(min(cands, key=lambda c: math.dist(c.mean(), pred)))
 
     def _try_displace(self) -> None:
         """Displace a healthy anchor with a substantially NEARER credible

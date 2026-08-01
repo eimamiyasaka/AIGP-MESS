@@ -75,7 +75,11 @@ class _Feeder:
     """Drives a VIO with synthetic IMU (100 Hz) and optional detections."""
 
     def __init__(self, params=None):
-        self.vio = VisualInertialEstimator(dict(params or {}))
+        # The synthetic world puts gate centres at z=0 (floor level) for
+        # arithmetic convenience; the physical centre-height clamp (§13.23)
+        # is exercised by its own dedicated test.
+        merged = {"vio_anchor_min_centre_m": 0.0, **dict(params or {})}
+        self.vio = VisualInertialEstimator(merged)
         self.t_us = 1_000_000
         self.frame_id = 0
         self.est = None
@@ -909,13 +913,20 @@ def test_hint_never_blesses_a_stale_fragment():
     )
 
 
-def test_hint_absent_or_unmatched_is_noop():
-    """No hint (or a hint matching nothing) must leave promotion exactly as
-    §13.16 doctrine defines it: count floor drops the thin cluster, the
-    heavy candidate wins."""
+def test_hint_absent_is_noop_and_insane_candidates_blocked():
+    """Without a hint, promotion is exactly §13.16 doctrine (count floor
+    drops the thin cluster, the heavy candidate wins). WITH a hint that
+    matches nothing, §13.23's sanity cap applies: a candidate wildly far
+    from the prediction must NOT promote (run 64 latched fresh junk 17 m
+    from the predicted gate and flew backwards) — but a candidate within
+    vio_hint_sane_m of the prediction still promotes normally."""
     thin_c = (17.0, -9.0, -1.0)
     heavy_c = (25.0, 10.0, -1.0)
-    for hints in ({}, {"course_hints_legs": {"1": [30.0, 30.0, 0.0]}}):
+    for hints, expect_heavy in (
+        ({}, True),                                            # no hint: unchanged
+        ({"course_hints_legs": {"1": [30.0, 30.0, 0.0]}}, False),  # insane: blocked
+        ({"course_hints_legs": {"1": [22.0, 15.0, 0.0]}}, True),   # sane-but-unmatched
+    ):
         f = _Feeder(hints)
         f.run(1.5)
         f.run(1.0, detect=_gate0_detect())
@@ -931,11 +942,16 @@ def test_hint_absent_or_unmatched_is_noop():
 
         f.run(1.0, detect=both)
         est = f.run(0.1, gate_index=1)
-        assert est.gate_position is not None
-        assert math.dist(est.gate_position, heavy_c) < 1.0, (
-            f"hints={hints}: promotion changed without a matching hint: "
-            f"{est.gate_position}"
-        )
+        if expect_heavy:
+            assert est.gate_position is not None, f"hints={hints}: no promotion"
+            assert math.dist(est.gate_position, heavy_c) < 1.0, (
+                f"hints={hints}: wrong promotion: {est.gate_position}"
+            )
+        else:
+            assert est.gate_position is None, (
+                f"hints={hints}: promoted {est.gate_position} despite the "
+                f"sanity cap (prediction far from every candidate)"
+            )
 
 
 # ---- look-through handover ------------------------------------------------------
@@ -1065,3 +1081,51 @@ def test_relay_survives_frame_id_reset():
     for fid in (0, 0, 1, 1):   # sim restart: ids start over
         relay.process(fid, None, fid * 1000, snap)
     assert per.calls == [100, 101, 0, 1]
+
+
+def test_hint_repair_swaps_to_cluster_nearer_the_prediction():
+    """§13.23 (the g4 portal trap, attempts 62/65/72): a wrong object 3-4 m
+    lateral of the hint prediction is promoted at handover and keeps fresh
+    fixes forever — staleness re-anchor and nearer-to-drone displacement can
+    never fire. A fresh ready cluster meaningfully nearer the PREDICTION
+    must take the anchor over, once per index."""
+    # Separation must exceed the association tolerance (~2.6 m at this
+    # range) or the interloper's detections are ABSORBED into the anchor
+    # and no cluster ever forms — the blended-anchor variant of the trap.
+    wrong_c = (25.0, 10.0, 0.0)  # 5.0 m from the prediction (25, 5, 0)
+    real_c = (25.0, 5.0, 0.0)    # on it
+    f = _Feeder({"course_hints_legs": {"1": [15.0, 5.0, 0.0]}})
+    f.run(1.5)
+    f.run(1.0, detect=_gate0_detect())
+    f.run(0.1, gate_index=1)                       # handover; prediction live
+    f.run(1.0, detect=_sighting(wrong_c, conf=0.7))
+    est = f.run(0.1)
+    assert est.gate_position is not None
+    assert math.dist(est.gate_position, wrong_c) < 1.0, "setup: wrong promoted"
+
+    def both(fid, t_us):
+        return (_sighting(wrong_c, conf=0.7)(fid, t_us)
+                + _sighting(real_c, conf=0.7)(fid, t_us))
+
+    est = f.run(1.5, detect=both)
+    assert math.dist(est.gate_position, real_c) < 1.0, (
+        f"hint repair failed to swap to the near-prediction cluster: "
+        f"{est.gate_position}"
+    )
+
+
+def test_anchor_centre_clamped_above_floor():
+    """§13.23 (attempt 73): a below-floor anchor centre is physically
+    impossible for a 1.5 m aperture gate — the g4 PnP bias measured z=+0.1
+    and the through-aim flew into the bottom bar. Promotion clamps z."""
+    low_c = (10.0, 0.0, 0.4)   # 0.4 BELOW the pad datum
+    f = _Feeder({"vio_anchor_min_centre_m": 0.55})
+    f.run(1.5)
+
+    def detect(fid, t_us):
+        return [_detection((0.0, 0.0, 0.0), Q_LEVEL, low_c, GATE0_N, fid, t_us)]
+    est = f.run(1.0, detect=detect)
+    assert est.gate_position is not None
+    assert est.gate_position[2] <= -0.55 + 1e-6, (
+        f"anchor centre below the physical floor clamp: {est.gate_position}"
+    )

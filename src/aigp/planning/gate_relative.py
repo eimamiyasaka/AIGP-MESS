@@ -15,10 +15,21 @@ shaped by the measured facts in docs/sim_findings2.md §9):
   the aim is the APPROACH point ``centre - approach_offset * normal`` — this
   aligns the flight path with the gate axis first, because direct pursuit of a
   beyond-gate point measurably cuts corners into the sim's ~3 m lateral
-  advancement bound. From d >= -switch_distance the aim is the THROUGH point
-  ``centre + through_offset * normal``. switch_distance sits BEYOND the
-  approach point's own distance on purpose: switching exactly at the approach
-  point parks the drone on the boundary (measured deadlock).
+  advancement bound. From d >= -switch_distance the aim becomes the THROUGH
+  point ``centre + through_offset * normal`` — but only once ALIGNED
+  (§13.23, the MAVLab AIRR crossing doctrine): the commit additionally
+  requires horizontal cross-track offset AND cross-track velocity under
+  bounds, else the aim stays on the approach point at a reduced alignment
+  speed until the drone is actually on the gate axis (with a patience cap so
+  a noisy alignment can never park the run). Distance-only switching was the
+  measured killer of attempts 61–66 (sim_findings2 §13.21–§13.22): the
+  drone flipped to the through aim from 3–5 m off-axis and crossed the
+  plane ~2.4 m off-centre — outside the aperture — or clipped furniture.
+  Once committed the latch holds for the whole crossing (blind commit —
+  never un-commit, never brake, inside the blind zone). switch_distance
+  sits BEYOND the approach point's own distance on purpose: switching
+  exactly at the approach point parks the drone on the boundary (measured
+  deadlock).
 * The camera's 20° up-tilt border-clips the gate inside ~4.5 m — every
   crossing ends open-loop. Inside the switch the speed locks constant at the
   (possibly retry-reduced) crossing speed and vision-health throttling is
@@ -144,8 +155,53 @@ class GateRelativePlanner:
         self._hint_leg_len: dict[int, float] = {}
         for key, leg in (cfg.get("course_hints_legs") or {}).items():
             self._hint_leg_len[int(key)] = math.hypot(float(leg[0]), float(leg[1]))
+        # Per-leg speed caps from course memory (§13.23, hand-seeded in the
+        # hints file): cap the pursuit of gate k AND the crossing of gate
+        # k-1 (arriving fast and braking is the ceiling-stare, so the cap
+        # must apply before the leg starts). Seeded for the g3→4 leg, where
+        # 4 m/s measurably never even DETECTS the real gate.
+        self._leg_speed: dict[int, float] = {}
+        for key, spd in (cfg.get("course_hints_speed") or {}).items():
+            self._leg_speed[int(key)] = float(spd)
         self.switch_leg_frac = float(cfg.get("switch_leg_frac", 0.45))
         self.switch_min_m = float(cfg.get("switch_min_m", 3.5))
+        # Alignment-gated commit (§13.23, from the 61–66 forensics + the
+        # MAVLab AIRR doctrine): inside the switch distance the through-aim
+        # only engages once the drone is ON the gate axis — horizontal
+        # cross-track offset ≤ align_lateral_m (the live pass volume is the
+        # 1.5 m inner aperture: ±0.75 m, corroborated by the elodin practice
+        # sim) and cross-track speed ≤ align_vlat_max. Until then the aim
+        # stays on the approach point (it sits on the axis) at
+        # align_speed_factor × cruise — the literature's "alignment speed".
+        # align_zone_m widens that slow-down to start before the switch so
+        # braking finishes before the blind zone, and align_patience_s is
+        # the anti-park bound: past it, commit regardless (an imperfect
+        # crossing attempt beats hovering out the race clock).
+        self.align_lateral_m = float(cfg.get("align_lateral_m", 0.8))
+        self.align_vlat_max = float(cfg.get("align_vlat_max", 1.2))
+        self.align_zone_m = float(cfg.get("align_zone_m", 3.0))
+        self.align_speed_factor = float(cfg.get("align_speed_factor", 0.7))
+        self.align_patience_s = float(cfg.get("align_patience_s", 4.0))
+        # Never exit a gate faster than the next leg absorbs without braking
+        # (§13.23, frame-measured on attempt 67): a post-crossing brake
+        # pitches the nose up ~20°, which plus the camera's 20° up-tilt
+        # points the lens at the CEILING — the recurring "blind g2 approach"
+        # (runs 64/67) was self-inflicted by carrying crossing speed into a
+        # short leg. Where course memory knows the NEXT leg and it is shorter
+        # than short_leg_m, the crossing commits at the alignment speed
+        # instead — braking happens at zero cost because it never happens.
+        self.short_leg_m = float(cfg.get("short_leg_m", 10.0))
+        # Pre-commit aim = a point ON the gate axis align_carrot_m ahead of
+        # the drone's own axis station (clamped between the approach point
+        # and 1.5 m short of the plane) — a sliding carrot, not a fixed
+        # point. Attempts 70/71 measured why: a static approach point
+        # decelerates the drone to near-hover, near-hover |f| corrupts the
+        # Mahony attitude (the §13.2 mechanism), and the patience-forced
+        # commit then dead-reckons the blind zone on exactly that corrupted
+        # state — both runs grazed the frame with the estimate reading
+        # dead-centre. Alignment must happen IN MOTION (the MAVLab shape:
+        # their approach target slides toward the gate at fixed standoff).
+        self.align_carrot_m = float(cfg.get("align_carrot_m", 3.0))
         # The return leg aims BEYOND the approach point and only hands back to
         # pursuit once past the switch distance — otherwise the re-approach
         # starts inside the blind-zone regime, aims straight at the through
@@ -206,6 +262,8 @@ class GateRelativePlanner:
         self._last_vel: Vec3 = (0.0, 0.0, 0.0)   # last commanded velocity (coast)
         self._last_yaw = 0.0
         self._last_setpoint: Setpoint | None = None
+        self._commit_idx: int | None = None      # §13.23 blind-commit latch
+        self._align_since: float | None = None   # first tick inside the switch
 
     # ---- Planner protocol -------------------------------------------------------
 
@@ -276,6 +334,10 @@ class GateRelativePlanner:
     def _enter(self, state: str, now: float) -> None:
         self.state = state
         self._state_since = now
+        # Any state transition invalidates the commit cycle: a miss return,
+        # a search, a coast re-entry — each restarts alignment from scratch.
+        self._commit_idx = None
+        self._align_since = None
 
     def _takeoff(self, est: StateEstimate, now: float) -> Setpoint:
         if self._origin is None:
@@ -348,10 +410,79 @@ class GateRelativePlanner:
         else:
             self._crossed_at = None
 
+        # §13.23 alignment-gated blind commit (module docstring): inside the
+        # switch distance the through-aim engages only once the drone is ON
+        # the gate axis (or patience expires); the latch then holds for the
+        # whole crossing. est.gate_index is the latch key so an estimator
+        # handover mid-crossing restarts alignment for the new gate.
+        key = -1 if est.gate_index is None else est.gate_index
+        committed = self._commit_idx == key
+        in_zone = -d < switch_dist + self.align_zone_m
+        if not committed and in_zone:
+            # The patience clock runs over the whole align ZONE, not just
+            # inside the switch — attempt 70 oscillated across the switch
+            # boundary for 7 s because each excursion reset the timer, and
+            # the near-hover wrestling pumped the very estimator error the
+            # commit then flew on.
+            if self._align_since is None:
+                self._align_since = now
+            patience = now - self._align_since > self.align_patience_s
+            if d >= -switch_dist or patience:
+                nh = math.hypot(n[0], n[1])
+                if nh > 1e-6:
+                    ex, ey = p[0] - g[0], p[1] - g[1]
+                    along = (ex * n[0] + ey * n[1]) / nh
+                    lat = math.sqrt(max(0.0, ex * ex + ey * ey - along * along))
+                    v = est.velocity
+                    v_along = (v[0] * n[0] + v[1] * n[1]) / nh
+                    vlat = math.sqrt(max(0.0, v[0] ** 2 + v[1] ** 2 - v_along ** 2))
+                else:
+                    lat = vlat = 0.0  # degenerate normal: never block
+                if patience or (d >= -switch_dist
+                                and lat <= self.align_lateral_m
+                                and vlat <= self.align_vlat_max):
+                    self._commit_idx = key
+                    committed = True
+        elif not in_zone:
+            self._align_since = None
+
         scale = self.retry_speed_factor ** self._retries
-        if d < -switch_dist:
-            aim = tuple(gi - approach_off * ni
+        if committed:
+            # Blind zone: constant speed, no health throttling (docstring).
+            # crossing_speed >= the alignment speed, so the commit only ever
+            # ACCELERATES — braking blind both lengthens the window and
+            # pitches the up-tilted camera off the gate.
+            aim = tuple(gi + self.through_offset_m * ni
                         for gi, ni in zip(g, n, strict=True))
+            cross = self.crossing_speed
+            if est.gate_index is not None:
+                next_leg = self._hint_leg_len.get(est.gate_index + 1)
+                if next_leg is not None and next_leg < self.short_leg_m:
+                    # Short next leg (constructor comment): commit at the
+                    # alignment speed so the leg starts brake-free.
+                    cross = min(cross, self.align_speed_factor * self.cruise_speed)
+                # Per-leg caps: this leg's own cap, and the NEXT leg's cap
+                # (never exit a gate faster than the next leg allows).
+                cross = min(cross,
+                            self._leg_speed.get(est.gate_index, cross),
+                            self._leg_speed.get(est.gate_index + 1, cross))
+            if self.gates_passed == 0:
+                # Gate 0 always crosses at alignment speed: the launch
+                # estimate is the campaign's measured worst (§13.5 pad
+                # slide; attempts 68/70 frame-grazed/missed while their
+                # estimate read dead-centre) and its long following leg
+                # needs no exit speed. ~0.3 s cost, buys back the ±0.75 m
+                # aperture margin where the estimator is least trustworthy.
+                cross = min(cross, self.align_speed_factor * self.cruise_speed)
+            speed = max(self.min_speed, cross * scale)
+        else:
+            # Sliding carrot (constructor comment): the axis point
+            # align_carrot_m ahead of the drone's own station, never nearer
+            # than 1.5 m to the plane, never farther back than the approach
+            # point. Far out this IS the approach point; close in it keeps
+            # the drone moving while it converges onto the axis.
+            aim_d = max(-approach_off, min(-1.5, d + self.align_carrot_m))
+            aim = tuple(gi + aim_d * ni for gi, ni in zip(g, n, strict=True))
             # Approach BELOW the gate line (constructor comment): larger NED z
             # is lower; never below floor_margin_m above pad level.
             aim = (aim[0], aim[1],
@@ -359,16 +490,17 @@ class GateRelativePlanner:
             via = self._via.get(est.gate_index) if est.gate_index is not None else None
             if via:
                 # Mid-leg avoidance (constructor comment): full offset far
-                # out, tapering to zero at the switch distance.
-                w = min(1.0, (-d - switch_dist) / self.via_taper_m)
+                # out, tapering to zero at the switch distance (clamped —
+                # the unaligned-inside-switch regime reaches here too).
+                w = max(0.0, min(1.0, (-d - switch_dist) / self.via_taper_m))
                 aim = (aim[0] - via * n[1] * w, aim[1] + via * n[0] * w, aim[2])
-            speed = self._health_speed(est, max(self.min_speed,
-                                               self.cruise_speed * scale))
-        else:
-            # Blind zone: constant speed, no health throttling (docstring).
-            aim = tuple(gi + self.through_offset_m * ni
-                        for gi, ni in zip(g, n, strict=True))
-            speed = max(self.min_speed, self.crossing_speed * scale)
+            base = self.cruise_speed * scale
+            if est.gate_index is not None:
+                base = min(base, self._leg_speed.get(est.gate_index, base))
+            if -d < switch_dist + self.align_zone_m:
+                # Alignment phase: slow before the blind zone, not in it.
+                base = min(base, self.align_speed_factor * self.cruise_speed)
+            speed = self._health_speed(est, max(self.min_speed, base))
 
         vel = self._vel_towards_zfirst(p, aim, speed)
         return Setpoint(position=aim, yaw=self._pursue_yaw(p, g, n),

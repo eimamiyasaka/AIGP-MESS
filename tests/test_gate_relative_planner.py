@@ -159,7 +159,7 @@ def test_off_axis_approach_aligns_with_gate_axis_first():
 def test_inside_switch_aims_at_through_point():
     t = [0.0]
     p = _flying(t, _est((12.0, 0.0, -2.0)))
-    sp = p.next_setpoint(_est((16.5, 0.0, -2.0)), _vs())    # d = -3.5
+    sp = p.next_setpoint(_est((16.5, 0.0, -2.0)), _vs(idx=1))  # d = -3.5
     assert sp.position == pytest.approx((25.0, 0.0, -2.0))  # centre + 5*normal
     assert _speed(sp) == pytest.approx(3.0)
 
@@ -170,7 +170,7 @@ def test_approach_point_is_not_a_deadlock():
     deadlock parked the drone here when the switch sat at the aim point."""
     t = [0.0]
     p = _flying(t, _est((12.0, 0.0, -2.0)))
-    sp = p.next_setpoint(_est((16.0, 0.0, -2.0)), _vs())
+    sp = p.next_setpoint(_est((16.0, 0.0, -2.0)), _vs(idx=1))
     assert sp.position == pytest.approx((25.0, 0.0, -2.0))
     assert sp.velocity is not None and sp.velocity[0] == pytest.approx(3.0)
 
@@ -208,7 +208,7 @@ def test_blind_zone_never_throttles_on_vision_health():
     the give-up timeout; past it, pursuit is abandoned outright)."""
     t = [0.0]
     p = _flying(t, _est((12.0, 0.0, -2.0)))
-    sp = p.next_setpoint(_est((17.0, 0.0, -2.0), fix_age=2.5, sigma=6.0), _vs())
+    sp = p.next_setpoint(_est((17.0, 0.0, -2.0), fix_age=2.5, sigma=6.0), _vs(idx=1))
     assert _speed(sp) == pytest.approx(3.0)
 
 
@@ -234,7 +234,7 @@ def test_stale_fix_inside_switch_completes_the_crossing():
     continue; only an OUTSIDE-switch stale fix abandons."""
     t = [0.0]
     p = _flying(t, _est((12.0, 0.0, -2.0)))
-    sp = p.next_setpoint(_est((17.0, 0.0, -2.0), fix_age=5.0), _vs())  # d = -3
+    sp = p.next_setpoint(_est((17.0, 0.0, -2.0), fix_age=5.0), _vs(idx=1))  # d = -3
     assert p.state == PURSUE and sp.velocity is not None
     assert _speed(sp) == pytest.approx(3.0), "blind-zone speed stays locked"
 
@@ -371,7 +371,9 @@ def test_per_leg_geometry_shrinks_switch_on_short_legs():
     # At d = -5: outside the shrunken switch -> approach aim (config switch
     # would already be in crossing mode aiming at centre + 5n).
     sp = p.next_setpoint(_est((15.0, 0.0, -2.0)), _vs())
-    assert sp.position[0] == pytest.approx(20.0 - (0.45 * 8.2 - 0.5), abs=0.05)
+    # Sliding carrot: axis point align_carrot_m ahead (d=-5 -> aim_d=-2),
+    # NOT the through point the config switch would already command.
+    assert sp.position[0] == pytest.approx(18.0, abs=0.05)
 
 
 def test_wrong_gate_anchor_swap_refunds_the_retry():
@@ -443,3 +445,108 @@ def test_empty_config_section_works():
     assert p.cruise_speed == 3.0
     p2 = GateRelativePlanner(None)
     assert p2.switch_distance_m == 4.5
+
+
+# ---- §13.23 alignment-gated blind commit ----------------------------------------
+
+
+def test_off_axis_inside_switch_keeps_approach_aim_at_align_speed():
+    """Attempts 61–66's killer: distance-only switching flipped to the
+    through aim from metres off-axis and crossed outside the aperture. Off
+    the axis, the aim must stay on the approach point, at alignment speed."""
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    sp = p.next_setpoint(_est((16.5, 3.0, -2.0)), _vs())  # d=-3.5, lat=3.0
+    assert p.state == PURSUE
+    assert sp.position[0] == pytest.approx(18.5), "must NOT flip to through"
+    assert sp.position[1] == pytest.approx(0.0), "carrot sits ON the axis"
+    assert _speed(sp) == pytest.approx(0.7 * 3.0), "alignment speed"
+
+
+def test_lateral_velocity_blocks_commit_until_settled():
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    # On axis but sliding sideways fast: crossing would drift off-centre.
+    sp = p.next_setpoint(_est((16.5, 0.2, -2.0), vel=(1.0, 2.0, 0.0)), _vs())
+    assert sp.position[0] == pytest.approx(18.5), "vlat over bound: no commit"
+    # Settled: commit fires and the aim is the through point.
+    sp = p.next_setpoint(_est((16.5, 0.2, -2.0), vel=(2.0, 0.2, 0.0)), _vs())
+    assert sp.position == pytest.approx((25.0, 0.0, -2.0))
+
+
+def test_commit_latches_for_the_whole_crossing():
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    sp = p.next_setpoint(_est((16.5, 0.2, -2.0)), _vs(idx=1))
+    assert sp.position == pytest.approx((25.0, 0.0, -2.0))
+    # A later off-axis estimate must not un-commit mid-blind-zone.
+    sp = p.next_setpoint(_est((18.0, 1.5, -2.0)), _vs(idx=1))
+    assert sp.position == pytest.approx((25.0, 0.0, -2.0))
+    assert _speed(sp) == pytest.approx(3.0), "crossing speed, never braked"
+
+
+def test_alignment_patience_commits_rather_than_parking():
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    sp = p.next_setpoint(_est((16.5, 3.0, -2.0)), _vs())
+    assert sp.position[0] == pytest.approx(18.5)
+    t[0] += 4.1  # past align_patience_s
+    sp = p.next_setpoint(_est((16.5, 3.0, -2.0)), _vs())
+    assert sp.position == pytest.approx((25.0, 0.0, -2.0)), (
+        "patience must force the commit — parking loses the race clock")
+
+
+def test_align_zone_slows_approach_before_the_switch():
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    # d=-6.5: outside the switch (4.5) but inside switch+align_zone (7.5).
+    sp = p.next_setpoint(_est((13.5, 0.0, -2.0)), _vs())
+    assert _speed(sp) == pytest.approx(0.7 * 3.0)
+    # Far out (d=-12): full cruise.
+    p2 = _flying(t, _est((5.0, 0.0, -2.0), gate=(20.0, 0.0, -2.0)))
+    sp2 = p2.next_setpoint(_est((8.0, 0.0, -2.0)), _vs())
+    assert _speed(sp2) == pytest.approx(3.0)
+
+
+def test_short_next_leg_caps_crossing_speed():
+    """Attempt 67 (frames): crossing at 4 m/s into a short leg forces a
+    brake whose pitch-back points the camera at the ceiling. With course
+    memory, the crossing into a short next leg commits at alignment speed."""
+    t = [0.0]
+    cfg = {"cruise_speed": 4.0, "crossing_speed": 4.0,
+           "course_hints_legs": {"1": [8.0, 2.0, 0.0]}}  # 8.2 m leg into g1
+    p = _flying(t, _est((12.0, 0.0, -2.0)), **cfg)
+    sp = p.next_setpoint(_est((16.5, 0.1, -2.0)), _vs(idx=1))  # aligned, committed
+    assert sp.position[0] == pytest.approx(25.0)
+    assert _speed(sp) == pytest.approx(0.7 * 4.0), "short next leg: align speed"
+    # Without a short next leg the crossing runs at full crossing speed.
+    p2 = _flying(t, _est((12.0, 0.0, -2.0)),
+                 **{"cruise_speed": 4.0, "crossing_speed": 4.0,
+                    "course_hints_legs": {"1": [12.0, 8.0, 0.0]}})
+    sp2 = p2.next_setpoint(_est((16.5, 0.1, -2.0)), _vs(idx=1))
+    assert _speed(sp2) == pytest.approx(4.0)
+
+
+def test_gate0_always_crosses_at_alignment_speed():
+    """§13.23: the launch estimate is the measured worst (pad slide) —
+    gate 0 commits at alignment speed regardless of leg lengths."""
+    t = [0.0]
+    p = _flying(t, _est((12.0, 0.0, -2.0)))
+    sp = p.next_setpoint(_est((16.5, 0.1, -2.0)), _vs())  # gates_passed == 0
+    assert sp.position == pytest.approx((25.0, 0.0, -2.0))
+    assert _speed(sp) == pytest.approx(0.7 * 3.0)
+
+
+def test_per_leg_speed_cap_applies_to_leg_and_previous_crossing():
+    """§13.23: a course-memory speed cap on leg k slows both the pursuit of
+    gate k and the crossing of gate k-1 (arriving fast then braking is the
+    ceiling-stare)."""
+    t = [0.0]
+    cfg = {"cruise_speed": 4.0, "crossing_speed": 4.0,
+           "course_hints_legs": {"1": [15.0, 5.0, 0.0]},
+           "course_hints_speed": {"1": 3.0}}
+    # Crossing gate 0 (est.gate_index 0): next leg capped 3.0 — but gate 0
+    # itself already crosses at align speed (2.8), which is lower.
+    p = _flying(t, _est((12.0, 0.0, -2.0)), **cfg)
+    sp = p.next_setpoint(_est((16.5, 0.1, -2.0)), _vs(idx=1))
+    assert _speed(sp) == pytest.approx(3.0), "next-leg cap governs the crossing"

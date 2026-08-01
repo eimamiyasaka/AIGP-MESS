@@ -1,4 +1,4 @@
-# Plan 3 — the VQ2 speed campaign (top-10 = sub-35 s)
+# Plan 3 — the VQ2 speed campaign (top-10 = sub-23 s and falling)
 
 Handoff script for the working context. Read `CLAUDE.md` first; this document
 assumes it. Ground truth lives in `docs/sim_findings2.md` — **§13.7–§13.16
@@ -8,8 +8,10 @@ supersede several older doctrines**. Everything here follows the house rule:
 
 ## 0. The bar, the deadline, and what they imply
 
-Leaderboard (UI, 2026-07-30): **10th ≈ 35 s, 1st ≈ 12 s.** **VQ2 closes
-~2026-08-03** (operator, 2026-07-31: "3 days"). Scoring is best single team
+Leaderboard (UI, 2026-07-30): **10th ≈ 35 s, 1st ≈ 12 s.** Re-read
+2026-08-01 (owner): **10th ≈ 23 s** — the bar is moving down fast; assume it
+keeps falling until close. **VQ2 closes ~2026-08-03** (operator, 2026-07-31:
+"3 days"). Scoring is best single team
 time; attempts are UNLIMITED (spec §9.4). **Owner decision (2026-07-31,
 §13.11): speed over per-run reliability — a fast unreliable system beats a
 slow reliable one; DNFs cost session time only.**
@@ -93,6 +95,17 @@ stacked change-sets, both offline-validated:
    3.5 — short legs shrink the switch, long legs keep 6.5).
 Suggested message:
 `feat: wall-breaker (13.17) + course memory v1 (13.18-19) + fresh-hint repair / per-leg lineup (13.20)`.
+5. The **§13.23 crossing-doctrine set** (2026-08-01 evening, Claude-flown
+   loop, attempts 67–75): planner alignment-gated blind commit + sliding
+   centreline carrot + alignment speed + brake-free entries
+   (`align_*`, `short_leg_m`, gate-0 slow crossing), estimator hint
+   sanity cap + continuous hint repair + anchor centre floor clamp
+   (`vio_hint_sane_m`, `vio_hint_repair_margin_m`,
+   `vio_anchor_min_centre_m`), per-leg speed caps from course memory
+   (`speed` in course_hints.toml, g4=3.0 hand-seeded), run_vq2 reset
+   verifier, bringup-exempt race-time cap. 124 units green; replays
+   57/64/65 checked. Suggested message:
+   `feat: alignment-gated crossings + hint sanity/repair + per-leg speed caps (13.23)`.
 
 **Owner rulings (2026-08-01): course memory from OUR OWN attempts is
 ALLOWED** (prior, never blind waypoints) — now implemented as
@@ -315,3 +328,45 @@ Raising `command_rate_hz` toward <100 Hz stays last (measure that it helps).
 | 2026-08-01 | 3.0/3.0 | 5,0,**8**,4,3,2,5/? | DNF ×7 | attempts 34–40 (§13.18): §13.17 wall-breaker validated live — 36 crossed the REAL gate 7 and died 0.9 m off gate 8's centre at **48.45 s** (best time); zero wrong-gate tours (misses=0 everywhere). Killers: the PARKED JET on the g3→4 leg (7 runs/2 sessions), blind-zone frame clips (35 g0 / 39 g1 / 36 g8), dead searches. Fix: course memory v1 (legs+vias) + fail-fast 6 s + the 4 m/s rung |
 | 2026-08-01 | **4.0/4.0** | 0,3,2,1,1,4,2,4,4,1/? | DNF ×10 | attempts 41–50 (§13.19): pace transformed (gate-3 11.7–14.1 s vs 15.5+; 42 did 3 gates in 11.74 s) but gate-frame clips on the short legs = the rung's failure mode (turn radius 4.6 m = old switch 4.5). Fix: approach/switch 6/6.5; jet via 2.5→4.0 (48/49 still grazed); 6 s fail-fast worked |
 | 2026-08-01 | 4.0/4.0 | 0,2,3,1,3,2,2,2,2,2/? | DNF ×10 | attempts 51–60 (§13.20): clean g2 misses — MY §13.18 hint exemption promoted a stale junk fragment over the fresh real gate 2 (run 57 field: n=3/age 7.3 s beat n=19/age 0.0 on drone-nearness); 6.5 switch on the 8.2 m leg compounded. Fix: fresh-hint rule + nearest-to-prediction + tol 4.0 + per-leg switch geometry |
+| 2026-08-01 | 4.0/4.0 | 1,4,0,2,4/? | DNF ×5 | attempts 61–65 (§13.21): §13.20 validated (g2 wall gone; 62/65 through idx-4 in 16.1/18.0 s) but 17 crossings → 12 clean / 2 fatal frame strikes / 2 clips / 3 misses ≈ 70 % per-gate. g4 leg: multi-portal clutter, 6 m anchor disagreement, via 4.0 neither cleared the jet (62) nor allowed lineup (both misses crossed ~2.4 m off-centre) |
+| 2026-08-01 | 3.0/3.0 | 3/? | DNF | attempt 66 (§13.22, first Claude-flown recon): g0–g2 clean, then the systemic corner-cut (~2.7 m off-axis at 3 m/s) clipped a parked aircraft BEFORE the g3 plane. The off-axis approach is speed-independent; off-axis paths hit furniture, not just miss |
+
+## R. Research intel (2026-08-01 sweep: elodin repo + racing literature) — the crossing doctrine
+
+Full reports in session transcript; corroborations logged in findings §13.22.
+Elodin repo = practice sim only (no perception/VIO/planning worth porting);
+its value: intrinsics/camera/vision-header triple-confirmed, and its pass
+check scores only |dy|,|dz| ≤ 0.75 m (inner aperture) — treat fake_sim's
+~3 m bound as measured-wrong until live counter-evidence. Literature
+(MAVLab AIRR winner = closest analogue: monocular + up-tilt + coarse map at
+9.2 m/s; AlphaPilot; Swift; VML): **field consensus is "aim early, commit
+blind" — lock the crossing line while the gate is still visible, fly it
+open-loop, never feed back on dead-reckoned jitter in the last metres.**
+
+Ranked implementation shortlist (effort → payoff):
+1. **Alignment-gated commit + centreline capture + blind-line lock** (4–6 h):
+   approach aim ON the gate axis with a lateral blend that spends most
+   authority killing cross-track error; the through-switch fires on
+   ALIGNMENT (cross-track error + cross-track velocity bounds), not
+   distance alone; at the last fresh fix the crossing line freezes in the
+   anchor frame and is flown feed-forward. Attacks the ±2 m scatter (=
+   every miss and frame strike of 61–66).
+2. **Never-brake blind commit / accelerate-through** (1–2 h): inside the
+   switch allow acceleration up to crossing speed, never deceleration;
+   braking lengthens blind time AND pitches the up-tilted camera off the
+   gate (acceleration pitches it on).
+3. **Alignment-keyed speed schedule + curvature-capped crossing speed**
+   (3–5 h): v_max on aligned straights, v_align during acquisition,
+   v_cross = √(a_lat·R) from course-memory turn angles (a_lat ≈ 3.5 m/s²
+   at our tilt cap). This is the 4 → 7–8 m/s path once crossings hold.
+4. **Image-space gate-prior association** (4–8 h): project the predicted
+   gate into the image; accept detections only within position/apparent-
+   size tolerance (~25 %); min-reprojection-error over mapped candidates.
+   Kills the g4-leg portal confusion and run-64-style junk promotions at
+   ranges where 3D gating is noise-blind.
+5. **Latency audit + forward-predict the estimate at the controller input**
+   (2–3 h): at 8 m/s, 50 ms uncompensated = 0.4 m systematic crossing bias.
+6. Deferred: blind-entry velocity polish (VML regression), point-mass
+   bang-bang velocity sampler over course memory, partial-corner bearing
+   updates in the blind zone (extends vision 1–2 m deeper).
+| 2026-08-01 | 4.0 + caps | 3,4,4,1,3/? | DNF ×5 (+4 burned bringups) | attempts 67–75 (§13.23, Claude-flown implement-fly-diagnose loop): alignment-gated commit + sliding carrot + brake-free entries + reset verifier + hint sanity/repair + anchor z-clamp + per-leg speed caps. Zero fatal crashes / zero race_resets in the last 5 — the strike epidemic is down. Remaining single disease: anchor position quality at handover (2–4 m biases, occasionally none) |

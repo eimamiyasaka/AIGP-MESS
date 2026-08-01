@@ -15,6 +15,12 @@ leg = [9.7, -7.7, 1.2]  # n=14 runs
 
 [gates.g4]
 leg = [15.2, -15.5, 0.4]  # n=7 runs
+speed = 3.0  # HAND-SEEDED (§13.23): at 4 m/s the real gate 4 was NEVER
+             # detected on this leg (replay of 62/65 — the wrong portal
+             # 3-4 m south of the prediction eats the anchor and the drone
+             # is blind-past before the true gate enters the envelope).
+             # All 7 historical g4 crossings were at 3 m/s. Caps this leg's
+             # pursuit AND the g3 crossing. Re-add after every rebuild.
 via_cross_m = 4.0  # 9 runs clipped mid-leg. HAND-RAISED from the generated
                    # 2.5 (§13.19): attempts 48/49 still grazed the jet at
                    # 4 m/s — turn radius v²/a ≈ 4.6 m means a 2.5 m aim

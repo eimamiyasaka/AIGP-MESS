@@ -1484,6 +1484,216 @@ Open, unchanged rank: launch/gate-0 (51 died there again), the jet with
 via 4.0 (first live test still pending — 51-60 never reached it
 cleanly... 52's 4.18 clip context unverified), gates 8/9, course past 9.
 
+### 13.21 Attempts 61–65: first flights of the repaired stack — the g2 wall is gone, the disease is terminal crossing precision (2026-08-01 evening, analysis only — no knob changed)
+
+Five runs on the full §13.17–§13.20 stack. Mapping 61–65 =
+`171823Z, 171859Z, 171945Z, 172007Z, 172111Z` (+ `frames_attempt61–65`).
+Gates: **1, 4, 0, 2, 4.** Best splits (62): 5.66/10.32/12.56/16.12 s
+through idx-4; 65 close behind (6.83/11.68/14.07/18.04) with ZERO
+threat-2 collisions to that point — the cleanest 4-gate flight of the
+campaign. **§13.19/§13.20 are live-validated: the 51–60 g2 miss epidemic
+did not recur** (one g2 death in 5 runs, and it was detector blindness,
+not the hint-junk promotion — see below). The bottleneck moved one leg
+down the course, to g4.
+
+**Per-run causes (traces + telemetry collision truth + frames):**
+- **61** — crossed g0 (5.98 s), then a threat-2 strike on gate 1's frame
+  at t+13.6 s (id 1001, impulse 3.07; |v| trace jumps 3.9→22 m/s =
+  post-crash fiction). Crossing accuracy.
+- **62** — g0–g3 clean, then hit the JET mid-leg at est (50,−3)
+  **despite via 4.0** (id 1002, t+24.4/24.9 s, impulses 1.86+1.60, |v|
+  4.1→1.8, survived), then missed g4 (below) → fail-fast search stop.
+- **63** — gate-0 frame strike at t+10 s (id 1001, impulse 2.96) → sim
+  crash-reset → `race_reset` (§13.16 stop working as designed). Same
+  launch/g0 disease as 51.
+- **64** — clipped gate 1 (id 1001, t+15.7 s, survived); then the ENTIRE
+  8.2 m g2 leg flew with zero accepted fixes (fix_age 0.03→3.6 s
+  monotone — the detector never saw g2 at all), prior-only crossing
+  missed; then promotion latched a FRESH junk object at (24.8,25.5) —
+  **17 m from the hint prediction** — and pursued it backwards (threat-2
+  id 1002 at t+26.6 s en route). This went through the SOFT-hint
+  fallback: with no candidate inside `hint_tol`, promotion behaves
+  exactly as hint-less (`vio.py` §13.18 comment) — the §13.20 freshness
+  and tolerance repairs never engage when the real gate is undetected.
+  4 misses accumulated → `lost_visual`.
+- **65** — g0–g3 immaculate, then the same g4 miss as 62.
+
+**Taxonomy: 17 crossings attempted → 12 clean, 2 fatal frame strikes
+(61@g1, 63@g0), 2 survivable clips (64@g1, 65's 0.12 threat-1 @g3), 3
+plane-crossing misses (62@g4, 64@g2, 65@g4) ≈ 70 % per-gate success.
+0.7^10 ≈ 3 % full-run probability — THAT is why the campaign feels
+stuck: nothing is "broken", per-gate reliability is an order of
+magnitude below what a 10+-gate course requires. Course memory is doing
+its job (every promotion this session was on the real gate or within
+~4 m of the hint prediction); memory fixes ACQUISITION, not the last
+four blind metres through a 1.5 m aperture needing ±0.5 m from a
+pipeline currently delivering ~±2 m at the plane.**
+
+**The g3→g4 leg dissected (both fatal misses, frames + replay):**
+1. **Multiple red gates are in view after the g3 crossing** (frames
+   62/780, 65/710): a big near "AI-GP" portal (the one both runs
+   chased) plus a smaller gate by the Station 17 pillar — and the blue
+   ribbon visibly curves RIGHT toward the smaller one (frames 62/836,
+   65/827). The hangar's station-gate clutter puts ≥2 candidates within
+   a few metres on this leg.
+2. **The anchor is irreproducible**: 65 flew anchor (58.7,−13.8,+0.5);
+   offline replay of the same bundle promotes (57.7,−17.5,−0.1); the
+   hint predicts (60.2,−11.5). Three positions spanning 6 m. The
+   association tolerance (≤6 m) is wide enough to MERGE detections of
+   two distinct objects into one blended anchor.
+3. **Replay leg-4 long-baseline scale ratio = 1.37** (19 pairs, weight
+   6.5) vs 0.9–1.0 on legs 1–2 — whatever was ranged on that leg does
+   not fit the configured gate geometry. Consistent with mixed-object
+   detections. (61/62's in-flight inner ratios 1.34/1.29 rhyme, for
+   what the poisoned §13.9 metric is worth.)
+4. **Via 4.0 destroys the lineup**: both runs arrived at the switch
+   3.5–5 m off the gate normal axis (on the via side), the crossing
+   lock froze the aim, and the plane was crossed ~2.4 m off-centre —
+   frame 65/913 shows the real gate sliding past the RIGHT edge of
+   frame 0.5 s after blindness. §13.19's own math predicted it: turn
+   radius v²/a ≈ 4.6 m at 4 m/s; via 4.0 + switch 6.5 leaves ~2 m of
+   travel to shed 4 m of lateral offset. It cannot converge.
+5. **And the via still didn't clear the jet** — 62's realised mid-leg
+   offset from the leg line was only ~1–2 m north (est track) when it
+   took the hit at est (50,−3). The offset as applied delivers a
+   fraction of its nominal 4 m by the jet's position.
+
+Leaderboard re-read (owner, 2026-08-01): **10th ≈ 23 s now** (was 35 s
+on 2026-07-30) — the bar is moving. Pace math: 4 gates ≈ 16–18 s at the
+4 m/s rung; 23 s buys ~6 gates at this pace. Gate count still unknown
+(owner: >10, close to 20). If ~20 gates is real, top-10 needs ~8+ m/s
+AVERAGE and 1st (12 s) implies ~11 m/s — reliability-at-4 is a
+waypoint, not the destination.
+
+**Open (ranked): (1) terminal crossing precision at speed — the strike
++ miss epidemic (candidate directions, NOT yet implemented: crossing
+speed rung-down inside the last ~8 m; refuse to lock the switch while
+laterally off-axis; assoc-tol tightening at close range; known-decoy
+blacklist in course memory). (2) The g4 leg: which portal is real
+(slow recon run through g3–g6 with frames would settle it + seed the
+hint), via placement/taper vs the jet. (3) 64's fully-blind g2
+approach — unexplained detector blindness on an 8 m leg, needs frame
+review. (4) Launch/gate-0 (63, and 51 before it). (5) Gate count /
+course past g9 — the strategic unknown.**
+
+### 13.22 Attempt 66 (first Claude-flown recon, 3 m/s) + external corroborations that reframe the crossing problem (2026-08-01 evening)
+
+Owner handed the Training-attempt loop to Claude (2026-08-01). Ops note:
+after ~2 h of sim idle the first `run_vq2 --reset` was silently eaten
+(bringup died with `race_start_ms=-1` for 60 s); a `probe.py
+--reset-check` cycle brought the sim back and the retry flew normally.
+**If bringup shows `race_start_ms=-1`, reset again — don't debug.**
+
+**Attempt 66** (`183710Z` + `frames_attempt66`, `config/recon3391.toml`
+= real3391 at the 3 m/s rung, hints on): gates 0–2 clean
+(5.74/12.55/15.46 s), then while approaching a CORRECT, fresh-fix gate-3
+anchor (44.3,3.4,−1.6) it tracked ~2.7 m north-east of the approach
+axis — the same systemic corner-cut as 61–65, now at 3 m/s — and
+physically clipped a parked aircraft at est ≈ (45.2,6.0) BEFORE the
+plane (threat-2 id 1002, 2.27 then 6.71 kg·m/s → tumble, post-crash
+fiction, `lost_visual`). Two lessons: the off-axis approach is not a
+4 m/s artefact, and around these gates an off-axis path doesn't just
+miss — it hits the furniture. (Also: collision id 1001 ↔ gate frames,
+id 1002 ↔ aircraft, consistent across 61–66.)
+
+**External corroborations (2026-08-01 research sweep — hypotheses until
+measured, but both independent sources agree):**
+- **Elodin's public practice sim scores a gate pass only within
+  ±0.75 m of centre** (`sim/course.py detect_gate_pass`: |dy|,|dz| ≤
+  0.75 — the 1.5 m INNER aperture half-extent). If live 3391 matches,
+  our fake_sim's ~3 m advancement bound is dangerously loose and every
+  "clean miss with no collision" of 61–66 is explained: we cross the
+  plane outside the aperture. Fake_sim's bound should be treated as
+  measured-wrong until a live counter-example.
+- **The MAVLab AIRR-winning system** (monocular + IMU + coarse map,
+  9.2 m/s — the closest published analogue to our stack) crosses gates
+  with: approach target 6 m out ON the gate centreline; a lateral
+  control BLEND that spends ~60 % of authority killing centreline
+  offset; a commit that is **conditional on alignment**, not distance;
+  a slower "alignment speed" during acquisition; and
+  **accelerate-never-brake once blind-committed** (braking lengthens
+  blind time and pitches the up-tilted camera off the gate). Field
+  consensus across Swift/AlphaPilot/MAVLab: nobody feeds back on the
+  gate in the last metres — everyone locks the line while the gate is
+  still visible and flies it open-loop. Full intel + ranked shortlist
+  in `docs/plan3.md` §R.
+
+### 13.23 Attempts 67–75 (Claude-flown): the crossing doctrine implemented — strikes down, anchor quality is now THE bottleneck (2026-08-01 evening)
+
+Nine flights across an implement-fly-diagnose loop. **Change-set (all
+offline-validated, 124 units green, replays 57/64/65 checked):**
+1. **Alignment-gated blind commit** (planner): the through-switch fires
+   only ON the gate axis (horizontal cross-track ≤ `align_lateral_m` 0.8
+   AND cross-track speed ≤ `align_vlat_max` 1.2) or after
+   `align_patience_s` 4 (zone-keyed clock — the first cut reset it at the
+   switch boundary and attempt 70 wrestled 7 s); commit latches per index.
+2. **Sliding centreline carrot** (`align_carrot_m` 3.0): pre-commit aim =
+   the axis point 3 m ahead of the drone's own station (clamped to
+   [approach point, plane−1.5 m]) — a static approach point measurably
+   parked the drone at near-hover (70/71), corrupting the Mahony attitude
+   (§13.2 mechanism) right before the blind commit.
+3. **Alignment speed** (`align_speed_factor` 0.7 inside switch+
+   `align_zone_m` 3) and **brake-free entries**: crossing speed capped by
+   the NEXT leg (`short_leg_m` 10 → align speed) — frame-measured on 67:
+   a post-crossing brake pitches the nose up ~20°, which + the 20° camera
+   tilt = STARING AT THE CEILING (the recurring "blind g2 approach" of
+   64/67 was self-inflicted). Gate 0 always crosses at align speed (the
+   launch estimate is the measured worst — 68/70 crossed their estimated
+   centre dead-on and grazed/missed true).
+4. **Reset verifier** (`run_vq2` on_start): a single reset is eaten ~50 %
+   of the time when the previous corpse rests against scenery (66/69/71/
+   72 each burned a bringup); now re-sends until a FRESH countdown
+   appears. Ops rule stands: `race_start_ms=-1` in bringup ⇒ reset again.
+   Related mission fix: the race-time cap is bringup-exempt (attempt 67
+   time_capped at t=0 on the PREVIOUS session's stale race status).
+5. **Estimator hint machinery** (§13.21/§13.22 forensics): hint SANITY
+   cap (`vio_hint_sane_m` 10 — run 64's fresh junk 17 m from the
+   prediction promoted via the soft fallback and desperate re-anchor
+   tier; both paths now refuse candidates far from an existing
+   prediction), **continuous hint repair** (`vio_hint_repair_margin_m`
+   1.5 — a fresh ready cluster beating the anchor's distance-to-
+   prediction takes over, once per index; exists for the g4 portal trap
+   where the wrong object gets fresh fixes forever so staleness/nearness
+   triggers never fire), and the **anchor centre floor clamp**
+   (`vio_anchor_min_centre_m` 0.55 — attempt 73's g4 anchor read
+   z=+0.1, BELOW the pad datum, physically impossible for a 1.5 m
+   aperture; the through-aim flew the bottom-bar region and brushed the
+   adjacent jet).
+6. **Per-leg speed caps from course memory** (`speed` key in
+   course_hints.toml, hand-seeded g4=3.0; caps the leg AND the previous
+   crossing): replay of 62/65 proves the real gate 4 is NEVER DETECTED
+   at 4 m/s on that leg — acquisition there is camera-limited and 3 m/s
+   is the only measured lever (all 7 historical g4 crossings).
+
+**Results (gates: 71→3, 72→4, 73→4, 74→1, 75→3 vs 61–65's 1,4,0,2,4):
+zero fatal crashes and zero race_resets in the last five runs — the
+crossing-strike epidemic is measurably reduced (73's aligned slow g4
+crossing tracked its anchor centre beautifully). What remains is ONE
+disease: ANCHOR QUALITY AT HANDOVER.** Measured faces of it this
+session: (a) 74's g1 anchor promoted ~3 m south of the true gate (still
+within hint tolerance — run-to-run datum drift makes 2.6 m vs 3.4 m
+from the prediction indistinguishable) and the drone hit the frame; (b)
+73's g4 "ribbon gate" anchor with the below-floor z and a lateral bias
+that walked the drone into the jet row (detector sees ONE object there
+all leg — where the real g4 is, even at 3 m/s, is STILL unknown; the
+73-frame detector dump shows only the tracked object + the far right-
+row); (c) 75's idx-3 handover promoted NOTHING (blind search, 0
+misses). The §13.21 conclusion sharpens: hint tolerances cannot
+discriminate at the 2-4 m scale where the failures live — the next
+lever is image-space (B1: project the predicted gate into the frame,
+gate candidates on position + apparent size) and/or a PnP bias
+investigation on oblique/low gates (74's y-bias, 73's z-bias are
+DETECTOR-side, not clustering-side).
+
+Open, ranked: (1) anchor bias at handover (B1 image-space gating / PnP
+bias study on the failure frames — 73/74 bundles are the corpus); (2)
+the real g4's position/identity (never detected in ANY 4 m/s bundle;
+73's slow run saw only the biased ribbon-gate object — a hover-scan
+recon AT the g3 crossing point may be needed); (3) launch datum quality
+(68/70 g0 misses; z-datum offsets of 2-3 m on some runs); (4) gates
+5-9 unreached since 36; (5) speed ladder resumes only after per-gate
+survival >90 %.
+
 ## VQ1 → VQ2 delta (summary)
 
 | Fact | 3390 (VQ1) | 3391 (VQ2) |
