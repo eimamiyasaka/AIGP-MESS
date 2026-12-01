@@ -104,7 +104,11 @@ class CascadeRateController:
     loops are closed here:
 
       outer   P    position error -> desired world velocity (magnitude-capped;
-                   per-setpoint override via ``Setpoint.max_speed``)
+                   per-setpoint override via ``Setpoint.max_speed``). Bypassed
+                   entirely when ``Setpoint.velocity`` is set (velocity mode,
+                   Phase 5): the setpoint's world-velocity vector feeds the
+                   middle loop directly, still magnitude-capped. The outer
+                   loop is kept solely for hover/takeoff/recovery.
       middle  PI-D world velocity error -> desired acceleration -> tilt around
                    the current yaw + thrust around the hover constant
                    (conditional integration as anti-windup)
@@ -120,8 +124,8 @@ class CascadeRateController:
     def __init__(self, config: dict | None = None) -> None:
         cfg = dict(config or {})
         # Hover/feed-forward thrust: real value only known to be < 0.30; default
-        # matches fake_sim's hover_thrust so offline flight is neutral.
-        self.hover_thrust = float(cfg.get("hover_thrust", 0.25))
+        # matches the measured live/fake_sim hover so offline flight is neutral.
+        self.hover_thrust = float(cfg.get("hover_thrust", 0.266))
         self.gravity = float(cfg.get("gravity", 9.81))
         self.pos_p = float(cfg.get("pos_p", 1.0))            # 1/s
         self.max_speed = float(cfg.get("max_speed", 3.0))    # m/s cruise cap
@@ -176,10 +180,15 @@ class CascadeRateController:
             self._prev_vel_err = None
             dt = 0.0
 
-        # Outer P: position error -> capped world-velocity reference.
-        pos_err = [sp - est for sp, est in
-                   zip(setpoint.position, estimate.position, strict=True)]
-        vel_des = [self.pos_p * e for e in pos_err]
+        # Outer P: position error -> capped world-velocity reference — or, in
+        # velocity mode, the setpoint's own velocity vector (still capped: the
+        # cap is the safety envelope, whatever the planner asked for).
+        if setpoint.velocity is not None:
+            vel_des = list(setpoint.velocity)
+        else:
+            pos_err = [sp - est for sp, est in
+                       zip(setpoint.position, estimate.position, strict=True)]
+            vel_des = [self.pos_p * e for e in pos_err]
         cap = setpoint.max_speed if setpoint.max_speed is not None else self.max_speed
         speed = math.sqrt(sum(v * v for v in vel_des))
         if speed > cap > 0.0:

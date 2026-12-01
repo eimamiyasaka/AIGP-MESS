@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,12 +13,57 @@ from aigp.comms.vision_bridge import VisionBridge
 from aigp.control import Controller, NoOpController
 from aigp.estimation import Estimator, PassthroughEstimator
 from aigp.mission import Mission, RaceMission
-from aigp.perception import NoOpPerception, Perception
+from aigp.perception import GateDetection, NoOpPerception, Perception
 from aigp.planning import HoverPlanner, Planner
 from aigp.settings import load_config
+from aigp.state.vehicle_state import VehicleState
 from aigp.telemetry import JsonlWriter, configure_logging, make_run_dir
 
 log = logging.getLogger(__name__)
+
+
+class DetectionRelay:
+    """Thread-safe hand-off of detections from the vision thread to the loop.
+
+    Two measured subtleties (docs/plan2.md Phase 4 prerequisite):
+
+    * VisionBridge fires ``on_frame`` for BOTH transmissions of every frame
+      (the reassembly entry is popped on completion, so the duplicate rebuilds
+      and fires again). De-duplication happens HERE, before the detector runs,
+      or every frame costs double detector latency and feeds the estimator
+      duplicate corrections. A short id history (not just "last id") also
+      absorbs out-of-order duplicates and survives a sim-restart id reset.
+    * The loop must consume each detection exactly once: ``drain()`` empties
+      the buffer (drain, don't peek). The buffer is bounded — if the loop
+      stalls, oldest frames drop rather than backing up.
+    """
+
+    def __init__(self, perception: Perception, *, max_frames: int = 8) -> None:
+        self._perception = perception
+        self._lock = threading.Lock()
+        self._pending: deque[list[GateDetection]] = deque(maxlen=max_frames)
+        self._recent_ids: deque[int] = deque(maxlen=16)
+
+    def process(self, frame_id: int, image, sim_time_ns: int,
+                state: VehicleState) -> None:
+        """Vision-thread side: run the detector once per unique frame."""
+        with self._lock:
+            if frame_id in self._recent_ids:
+                return
+            self._recent_ids.append(frame_id)
+        detections = self._perception.process_frame(frame_id, image, sim_time_ns, state)
+        if detections:
+            with self._lock:
+                self._pending.append(list(detections))
+
+    def drain(self) -> list[GateDetection]:
+        """Loop side: every buffered detection, each returned exactly once."""
+        with self._lock:
+            if not self._pending:
+                return []
+            out = [det for batch in self._pending for det in batch]
+            self._pending.clear()
+        return out
 
 
 def run_pipeline(
@@ -35,8 +82,8 @@ def run_pipeline(
     replace any of them.
 
     A mission may additionally provide any of these OPTIONAL hooks (all
-    duck-typed — absent on the no-op default, used by the Phase 5
-    ``VQ1Mission``):
+    duck-typed — absent on the no-op default; VQ1's mission used all of them
+    and the Phase 6 ``VQ2Mission`` is expected to as well):
 
     - ``suppress_arm``: truthy → never send an arm command (the VQ auto-arms).
     - ``on_collision(id, threat_level, impulse)``: wired into the bridge.
@@ -62,10 +109,10 @@ def run_pipeline(
     perception = perception or NoOpPerception()
     estimator = estimator or PassthroughEstimator()
     planner = planner or HoverPlanner(
-        cfg.planning.hover_x,
-        cfg.planning.hover_y,
-        cfg.planning.hover_z,
-        cfg.planning.hover_yaw,
+        float(cfg.planning.get("hover_x", 0.0)),
+        float(cfg.planning.get("hover_y", 0.0)),
+        float(cfg.planning.get("hover_z", -2.0)),
+        float(cfg.planning.get("hover_yaw", 0.0)),
     )
     controller = controller or NoOpController()
     mission = mission or RaceMission(cfg.mission.max_seconds)
@@ -91,9 +138,10 @@ def run_pipeline(
             on_collision=getattr(mission, "on_collision", None),
         ) as bridge:
 
+            relay = DetectionRelay(perception)
+
             def on_frame(frame_id: int, image, sim_time_ns: int) -> None:
-                snap = bridge.latest()
-                perception.process_frame(frame_id, image, sim_time_ns, snap)
+                relay.process(frame_id, image, sim_time_ns, bridge.latest())
 
             with VisionBridge(
                 on_frame=on_frame,
@@ -111,7 +159,7 @@ def run_pipeline(
                 try:
                     while True:
                         snap = bridge.latest()
-                        estimate = estimator.update(snap, [])
+                        estimate = estimator.update(snap, relay.drain())
 
                         if not mission.tick(estimate, snap):
                             stop_reason = (getattr(mission, "stop_reason", None)

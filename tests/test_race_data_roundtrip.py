@@ -1,8 +1,9 @@
-"""Offline parity test: fake_sim race protocol matches the measured 3390 behaviour.
+"""Offline parity test: fake_sim race protocol matches the measured 3391 behaviour.
 
-The VQ auto-arms and starts its own countdown (race_start_boot_time_ms lands ~3.3 s
-after session start / reset); a reset respawns on the pad still armed, restarts the
-countdown, and does NOT rewind active_gate_index. See docs/sim_findings.md.
+The sim auto-arms and starts its own countdown (race_start_boot_time_ms lands
+~3.3 s after session start / reset); a reset respawns on the pad still armed,
+restarts the countdown, and does NOT rewind active_gate_index; track data is
+never transmitted. See docs/sim_findings2.md.
 """
 
 from __future__ import annotations
@@ -130,21 +131,17 @@ def test_reset_restarts_countdown_keeps_armed_and_index(bridge_and_sim):
         "countdown never elapsed after reset"
 
 
-def test_track_data_retransmitted_after_reset(bridge_and_sim):
+def test_no_track_data_even_after_reset(bridge_and_sim):
+    """Measured on 3391 (sim_findings2 §2): track data is NEVER transmitted —
+    not at race start, not after a reset. The mirror must not send it either."""
     bridge = bridge_and_sim
-    _wait_until(bridge, lambda s: len(s.track_gates) == 6)
-    # The decoded gates persist in bridge state, so detect the *retransmission*
-    # by the track handshake count going up after a reset. A fresh client that
-    # missed the race-start burst relies on exactly this behaviour.
-    before = bridge.metrics()["counts"].get("DATA_TRANSMISSION_HANDSHAKE", 0)
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
-        bridge.reset_sim()
-        time.sleep(0.5)
-        if bridge.metrics()["counts"].get("DATA_TRANSMISSION_HANDSHAKE", 0) > before:
-            break
-    after = bridge.metrics()["counts"].get("DATA_TRANSMISSION_HANDSHAKE", 0)
-    assert after > before, "track data not retransmitted after reset"
-    snap = bridge.latest()
-    assert len(snap.track_gates) == 6
-    assert snap.track_gates[2].position_ned == pytest.approx((-74.59, 1.20, 13.67), abs=0.01)
+    _wait_until(
+        bridge,
+        lambda s: 0 <= s.race_status.race_start_boot_time_ms <= s.race_status.sim_boot_time_ms,
+    )
+    bridge.reset_sim()
+    time.sleep(3.0)
+    counts = bridge.metrics()["counts"]
+    assert counts.get("DATA_TRANSMISSION_HANDSHAKE", 0) == 0, \
+        "3391 never transmits track data (poses are not even nulled — it is absent)"
+    assert len(bridge.latest().track_gates) == 0

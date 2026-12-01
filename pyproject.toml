@@ -7,12 +7,17 @@ dependencies = [
     "pymavlink>=2.4.49",
     "opencv-python",
     "numpy",
+    "onnxruntime>=1.28.0",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
     "ruff>=0.15.9",
+]
+ml = [
+    "onnxscript>=0.7.1",
+    "torch>=2.13.0",
 ]
 
 [build-system]

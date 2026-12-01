@@ -1,22 +1,31 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
 
+from aigp.perception.gate_detector import (
+    R_CAMERA_FROM_BODY,
+    GateDetection,
+    GateDetector,
+    body_vec_to_camera,
+    camera_vec_to_body,
+    pixel_ray,
+    up_direction_in_image,
+)
 from aigp.state.vehicle_state import VehicleState
 
-
-@dataclass(frozen=True)
-class GateDetection:
-    """Gate detection result in the camera frame.
-
-    pose_camera_frame: (x, y, z, roll, pitch, yaw) relative to camera.
-    confidence: 0–1 detection confidence.
-    """
-    pose_camera_frame: tuple[float, float, float, float, float, float]
-    confidence: float
+__all__ = [
+    "R_CAMERA_FROM_BODY",
+    "GateDetection",
+    "GateDetector",
+    "NoOpPerception",
+    "Perception",
+    "body_vec_to_camera",
+    "camera_vec_to_body",
+    "pixel_ray",
+    "up_direction_in_image",
+]
 
 
 class Perception(Protocol):
